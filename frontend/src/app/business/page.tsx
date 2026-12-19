@@ -20,7 +20,16 @@ import {
 } from "@/lib/api";
 import { Navbar } from "@/components/Navbar";
 
+type BusinessTab =
+  | "dashboard"
+  | "members"
+  | "billing"
+  | "slots"
+  | "pos"
+  | "retention";
+
 export default function BusinessPage() {
+  const [activeTab, setActiveTab] = useState<BusinessTab>("dashboard");
   const [me, setMe] = useState<AuthMeResponse | null>(null);
   const [tenantId, setTenantId] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -35,12 +44,6 @@ export default function BusinessPage() {
   const [inactiveMembers, setInactiveMembers] = useState<InactiveMemberItem[]>([]);
   const [selectedLedger, setSelectedLedger] = useState<MemberLedgerResponse | null>(null);
   const [walletBalance, setWalletBalance] = useState<string | null>(null);
-  const [prodName, setProdName] = useState("");
-  const [prodPrice, setProdPrice] = useState("");
-  const [prodStock, setProdStock] = useState("10");
-  const [posProductId, setPosProductId] = useState("");
-  const [posSource, setPosSource] = useState("pos");
-  const [topupAmount, setTopupAmount] = useState("100");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [qrInput, setQrInput] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -52,11 +55,17 @@ export default function BusinessPage() {
   const [payMethod, setPayMethod] = useState("pos");
   const [slotStart, setSlotStart] = useState("10:00");
   const [slotEnd, setSlotEnd] = useState("11:00");
+  const [prodName, setProdName] = useState("");
+  const [prodPrice, setProdPrice] = useState("");
+  const [prodStock, setProdStock] = useState("10");
+  const [posProductId, setPosProductId] = useState("");
+  const [posSource, setPosSource] = useState("pos");
+  const [topupAmount, setTopupAmount] = useState("100");
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
 
   const loadData = useCallback(async () => {
-    const { token, tenantId } = getStoredAuth();
-    if (!token || !tenantId) return;
+    const { token, tenantId: activeTenantId } = getStoredAuth();
+    if (!token || !activeTenantId) return;
     try {
       const [meData, branchList, memberList, planList, prodList] = await Promise.all([
         apiFetch<AuthMeResponse>("/auth/me/", { tenantId: null }),
@@ -92,7 +101,7 @@ export default function BusinessPage() {
         msg: err instanceof ApiError ? err.message : "Veriler yüklenemedi.",
       });
     }
-  }, [selectedBranchId]);
+  }, [payMemberId, payPlanId, posProductId, selectedBranchId]);
 
   useEffect(() => {
     const { tenantId: storedTenant } = getStoredAuth();
@@ -175,6 +184,42 @@ export default function BusinessPage() {
     }
   };
 
+  const handleInspectLedger = async (memberId: string) => {
+    setPayMemberId(memberId);
+    try {
+      const ledger = await apiFetch<MemberLedgerResponse>(`/billing/members/${memberId}/ledger/`);
+      setSelectedLedger(ledger);
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? err.message : "Cari hesap alınamadı.",
+      });
+    }
+  };
+
+  const handleAssignMembership = async () => {
+    if (!payMemberId || !payPlanId) return;
+    setFeedback(null);
+    try {
+      await apiFetch("/memberships/", {
+        method: "POST",
+        body: JSON.stringify({
+          member: payMemberId,
+          plan: payPlanId,
+          branch: selectedBranchId || null,
+          start_date: date,
+        }),
+      });
+      setFeedback({ type: "ok", msg: "Üyelik başlatıldı ve borç cari deftere işlendi." });
+      await handleInspectLedger(payMemberId);
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? err.message : "Üyelik başlatılamadı.",
+      });
+    }
+  };
+
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payMemberId || !payAmount) return;
@@ -195,52 +240,11 @@ export default function BusinessPage() {
       });
       setPayAmount("");
       setFeedback({ type: "ok", msg: "Tahsilat cari deftere kaydedildi." });
-      const ledger = await apiFetch<MemberLedgerResponse>(
-        `/billing/members/${payMemberId}/ledger/`
-      );
-      setSelectedLedger(ledger);
+      await handleInspectLedger(payMemberId);
     } catch (err) {
       setFeedback({
         type: "err",
         msg: err instanceof ApiError ? err.message : "Tahsilat kaydedilemedi.",
-      });
-    }
-  };
-
-  const handleAssignMembership = async () => {
-    if (!payMemberId || !payPlanId) return;
-    setFeedback(null);
-    try {
-      await apiFetch("/memberships/", {
-        method: "POST",
-        body: JSON.stringify({
-          member: payMemberId,
-          plan: payPlanId,
-          branch: selectedBranchId || null,
-          start_date: date,
-        }),
-      });
-      setFeedback({ type: "ok", msg: "Üyelik başlatıldı ve borç cari deftere işlendi." });
-      const ledger = await apiFetch<MemberLedgerResponse>(
-        `/billing/members/${payMemberId}/ledger/`
-      );
-      setSelectedLedger(ledger);
-    } catch (err) {
-      setFeedback({
-        type: "err",
-        msg: err instanceof ApiError ? err.message : "Üyelik başlatılamadı.",
-      });
-    }
-  };
-
-  const handleInspectLedger = async (memberId: string) => {
-    try {
-      const ledger = await apiFetch<MemberLedgerResponse>(`/billing/members/${memberId}/ledger/`);
-      setSelectedLedger(ledger);
-    } catch (err) {
-      setFeedback({
-        type: "err",
-        msg: err instanceof ApiError ? err.message : "Cari hesap alınamadı.",
       });
     }
   };
@@ -335,7 +339,7 @@ export default function BusinessPage() {
         body: JSON.stringify({ member_id: payMemberId, amount: topupAmount }),
       });
       setWalletBalance(res.wallet_balance);
-      setFeedback({ type: "ok", msg: `E-Cüzdana ${topupAmount} TL yüklendi.` });
+      setFeedback({ type: "ok", msg: `E-Cüzdana ${formatTRY(topupAmount)} yüklendi.` });
     } catch (err) {
       setFeedback({
         type: "err",
@@ -370,7 +374,7 @@ export default function BusinessPage() {
       setWalletBalance(res.wallet_balance);
       setFeedback({
         type: "ok",
-        msg: `POS Satışı tamamlandı: ${res.product_name} (${res.total_amount} TL)`,
+        msg: `POS Satışı tamamlandı: ${res.product_name} (${formatTRY(res.total_amount)})`,
       });
       await loadData();
     } catch (err) {
@@ -383,14 +387,23 @@ export default function BusinessPage() {
 
   const activeTenant = me?.tenants.find((t) => t.tenant_id === tenantId);
 
+  const sidebarItems: { id: BusinessTab; label: string; badge?: string | number }[] = [
+    { id: "dashboard", label: "Dashboard & Doluluk" },
+    { id: "members", label: "Üye İşlemleri", badge: members.length },
+    { id: "billing", label: "Cari & Tahsilat" },
+    { id: "slots", label: "Rezervasyon & Slotlar", badge: slots.length },
+    { id: "pos", label: "Mini POS & E-Cüzdan", badge: products.length },
+    { id: "retention", label: "Kayıp Önleme Radarı", badge: inactiveMembers.length },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-[#060913] pb-16 text-slate-100 md:pb-0">
       <Navbar tenantName={activeTenant?.tenant_name} role={activeTenant?.role} />
-      <main className="mx-auto max-w-6xl px-4 py-8">
+      <main className="mx-auto max-w-7xl px-4 py-6">
         {!mounted ? (
           <div className="p-6 text-center text-sm text-slate-400">Yükleniyor...</div>
         ) : !tenantId ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 text-center">
+          <div className="rounded-xl border border-slate-800 bg-[#0D1322] p-6 text-center">
             <p className="text-slate-300">İşletme panelini görüntülemek için oturum açın.</p>
             <Link
               href="/login"
@@ -400,489 +413,592 @@ export default function BusinessPage() {
             </Link>
           </div>
         ) : (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h1 className="text-2xl font-bold text-white">GymPilot Business</h1>
-                <p className="text-sm text-slate-400">
-                  Şube kapasitesi, anlık doluluk ve QR giriş yönetimi
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <select
-                  value={selectedBranchId}
-                  onChange={(e) => setSelectedBranchId(e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
-                >
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} (Kapasite: {b.max_capacity})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
-                />
-              </div>
-            </div>
-
-            {feedback && (
-              <div
-                className={`rounded-lg border p-3 text-sm ${
-                  feedback.type === "ok"
-                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                    : "border-rose-500/40 bg-rose-500/10 text-rose-300"
-                }`}
-              >
-                {feedback.msg}
-              </div>
-            )}
-
-            {kpiData && (
-              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-                  <div className="text-xs text-slate-400">Aktif Üyelik</div>
-                  <div className="mt-1 text-2xl font-bold text-white">
-                    {kpiData.kpis.active_memberships}
-                  </div>
-                  <div className="mt-1 text-xs text-amber-300">
-                    7 günde bitecek: {kpiData.kpis.expiring_in_7_days}
-                  </div>
+          <div className="flex flex-col gap-6 lg:flex-row">
+            {/* Left Sidebar (Desktop) & Horizontal Pills (Mobile) */}
+            <aside className="w-full shrink-0 lg:w-64">
+              <div className="rounded-2xl border border-slate-800 bg-[#0D1322] p-3">
+                <div className="mb-2 hidden px-3 pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 lg:block">
+                  İşletme Menüsü
                 </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-                  <div className="text-xs text-slate-400">Bugünkü Giriş</div>
-                  <div className="mt-1 text-2xl font-bold text-white">
-                    {kpiData.kpis.today_checkins}
-                  </div>
-                  <div className="mt-1 text-xs text-slate-400">
-                    Rezervasyon: {kpiData.kpis.today_confirmed_bookings}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-                  <div className="text-xs text-slate-400">Günlük Tahsilat</div>
-                  <div className="font-mono-tabular mt-1 text-2xl font-bold text-emerald-400">
-                    {formatTRY(kpiData.kpis.today_revenue_collected)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-                  <div className="text-xs text-slate-400">Açık Bakım Bileti</div>
-                  <div className="mt-1 text-2xl font-bold text-white">
-                    {kpiData.kpis.open_maintenance_tickets}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-white">Anlık Salon Doluluğu</h2>
-                  {occupancy?.is_estimated && (
-                    <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300">
-                      Tahmini (Auto-checkout: {occupancy.auto_checkout_count})
-                    </span>
-                  )}
-                </div>
-                <div className="mt-4 flex items-baseline gap-2">
-                  <span className="text-4xl font-bold text-emerald-400">
-                    {occupancy ? occupancy.current_inside : "—"}
-                  </span>
-                  <span className="text-sm text-slate-400">
-                    / {occupancy ? occupancy.max_capacity : "—"} kişi içeride
-                  </span>
-                </div>
-                <p className="mt-2 text-xs text-slate-400">
-                  Giriş/çıkış kayıtlarından hesaplanır; rezervasyon sayısından ayrıdır.
-                </p>
-              </section>
-
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <h2 className="text-base font-semibold text-white">Hızlı QR Check-in</h2>
-                <form onSubmit={handleQrCheckIn} className="mt-4 flex gap-2">
-                  <input
-                    type="text"
-                    value={qrInput}
-                    onChange={(e) => setQrInput(e.target.value)}
-                    placeholder="Tek kullanımlık QR token yapıştırın..."
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-                  >
-                    Giriş Onayla
-                  </button>
-                </form>
-              </section>
-            </div>
-
-            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-base font-semibold text-white">
-                  Zaman Dilimleri ve Rezervasyon Kontenjanı ({date})
-                </h2>
-                <form onSubmit={handleCreateSlot} className="flex items-center gap-2 text-xs">
-                  <input
-                    type="time"
-                    value={slotStart}
-                    onChange={(e) => setSlotStart(e.target.value)}
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
-                  />
-                  <span>–</span>
-                  <input
-                    type="time"
-                    value={slotEnd}
-                    onChange={(e) => setSlotEnd(e.target.value)}
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-emerald-400"
-                  >
-                    + Slot Ekle
-                  </button>
-                </form>
-              </div>
-              {slots.length === 0 ? (
-                <p className="mt-4 text-sm text-slate-400">
-                  Seçili tarih için tanımlı zaman dilimi bulunamadı.
-                </p>
-              ) : (
-                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {slots.map((s) => (
-                    <div
-                      key={s.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950 p-4"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-white">
-                          {s.start_time.slice(0, 5)} – {s.end_time.slice(0, 5)}
-                        </span>
-                        <span className="rounded-md bg-slate-800 px-2 py-0.5 text-xs text-slate-200">
-                          {s.density_label}
-                        </span>
-                      </div>
-                      <div className="mt-2 text-xs text-slate-400">
-                        Rezervasyon: {s.reserved_count} / {s.max_capacity} • Açık Yer:{" "}
-                        <strong className="text-emerald-400">{s.available_spots}</strong>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Member Registration + Billing & Ledger */}
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <h2 className="text-base font-semibold text-white">Yeni Üye Kaydı</h2>
-                <form onSubmit={handleCreateMember} className="mt-4 space-y-3">
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      required
-                      value={firstName}
-                      onChange={(e) => setFirstName(e.target.value)}
-                      placeholder="Ad"
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                    />
-                    <input
-                      type="text"
-                      required
-                      value={lastName}
-                      onChange={(e) => setLastName(e.target.value)}
-                      placeholder="Soyad"
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                    />
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="Telefon (+90555...)"
-                      className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                    />
-                    <button
-                      type="submit"
-                      className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-                    >
-                      Üye Ekle
-                    </button>
-                  </div>
-                </form>
-
-                <div className="mt-5">
-                  <div className="text-xs font-medium text-slate-400">
-                    Kayıtlı Üyeler ({members.length}) — Cari incelemek için tıklayın
-                  </div>
-                  <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
-                    {members.map((m) => (
+                <nav className="flex gap-1.5 overflow-x-auto lg:flex-col">
+                  {sidebarItems.map((item) => {
+                    const active = activeTab === item.id;
+                    return (
                       <button
-                        key={m.id}
+                        key={item.id}
                         type="button"
-                        onClick={() => handleInspectLedger(m.id)}
-                        className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-left text-xs hover:border-emerald-500/40"
+                        onClick={() => setActiveTab(item.id)}
+                        className={`flex shrink-0 items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition ${
+                          active
+                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                            : "text-slate-300 hover:bg-[#141C2F] hover:text-white border border-transparent"
+                        }`}
                       >
-                        <span className="font-medium text-white">
-                          {m.first_name} {m.last_name}
-                        </span>
-                        <span className="text-slate-400">{m.phone}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </section>
-
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <h2 className="text-base font-semibold text-white">
-                  Paket Başlat & Tahsilat (Cari Defter)
-                </h2>
-                <div className="mt-4 space-y-3">
-                  <select
-                    value={payMemberId}
-                    onChange={(e) => setPayMemberId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                  >
-                    {members.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.first_name} {m.last_name} ({m.phone})
-                      </option>
-                    ))}
-                  </select>
-
-                  <div className="flex gap-2">
-                    <select
-                      value={payPlanId}
-                      onChange={(e) => setPayPlanId(e.target.value)}
-                      className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                    >
-                      {plans.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} — {formatTRY(p.price)}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={handleAssignMembership}
-                      className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
-                    >
-                      Paket Başlat
-                    </button>
-                  </div>
-
-                  <form onSubmit={handleRecordPayment} className="flex gap-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={payAmount}
-                      onChange={(e) => setPayAmount(e.target.value)}
-                      placeholder="Tahsilat (TL)"
-                      className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                    />
-                    <select
-                      value={payMethod}
-                      onChange={(e) => setPayMethod(e.target.value)}
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
-                    >
-                      <option value="pos">POS</option>
-                      <option value="cash">Nakit</option>
-                      <option value="bank_transfer">Havale</option>
-                    </select>
-                    <button
-                      type="submit"
-                      className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-                    >
-                      Tahsilat Al
-                    </button>
-                  </form>
-                </div>
-
-                {selectedLedger && (
-                  <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
-                    <div className="flex items-center justify-between font-semibold">
-                      <span className="text-slate-300">Seçili Üye Net Borç:</span>
-                      <span className="font-mono-tabular text-emerald-400">
-                        {formatTRY(selectedLedger.net_balance)}
-                      </span>
-                    </div>
-                    <div className="mt-2 max-h-24 space-y-1 overflow-y-auto text-slate-400">
-                      {selectedLedger.entries.map((ent) => (
-                        <div key={ent.id} className="flex justify-between">
-                          <span>{ent.description}</span>
-                          <span className="font-mono-tabular">
-                            {ent.direction === "debit" ? "+" : "-"}
-                            {ent.amount}
+                        <span>{item.label}</span>
+                        {item.badge !== undefined && (
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-mono-tabular ${
+                              active
+                                ? "bg-emerald-500/20 text-emerald-200"
+                                : "bg-slate-800 text-slate-400"
+                            }`}
+                          >
+                            {item.badge}
                           </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </section>
-            </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+            </aside>
 
-            {/* Retention Radar */}
-            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-              <div className="flex items-center justify-between">
+            {/* Right Main Content */}
+            <div className="min-w-0 flex-1 space-y-6">
+              {/* Top Filter Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-[#0D1322] px-5 py-4">
                 <div>
-                  <h2 className="text-base font-semibold text-white">
-                    Kayıp Önleme Radarı (14+ Gün Gelmeyen Aktif Üyeler)
-                  </h2>
+                  <h1 className="font-display text-xl font-bold text-white">
+                    {sidebarItems.find((i) => i.id === activeTab)?.label}
+                  </h1>
                   <p className="text-xs text-slate-400">
-                    Aktif paketi olup son 14 günde giriş yapmayan üyelerle proaktif iletişim kurun
+                    {activeTenant?.tenant_name || "GymPilot Business"} • Şube ve dönem filtreleri
                   </p>
                 </div>
-                <span className="rounded-md bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-300">
-                  {inactiveMembers.length} üye
-                </span>
-              </div>
-              {inactiveMembers.length === 0 ? (
-                <p className="mt-4 text-sm text-slate-400">
-                  Şu an 14+ gündür gelmeyen aktif üye bulunmuyor.
-                </p>
-              ) : (
-                <div className="mt-4 space-y-2">
-                  {inactiveMembers.map((im) => (
-                    <div
-                      key={im.member_id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 text-xs"
-                    >
-                      <div>
-                        <div className="font-semibold text-white">
-                          {im.full_name} ({im.phone})
-                        </div>
-                        <div className="text-slate-400">
-                          Son girişten bu yana: {im.days_since_last_visit} gün • Üyelik bitiş:{" "}
-                          {im.membership_end_date}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRetentionNudge(im.member_id, im.full_name)}
-                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/20"
-                      >
-                        Sizi Özledik Gönder
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Mini POS & E-Wallet */}
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <h2 className="text-base font-semibold text-white">Mini POS Ürün Kataloğu</h2>
-                <form onSubmit={handleCreateProduct} className="mt-4 flex flex-wrap gap-2 text-xs">
-                  <input
-                    type="text"
-                    value={prodName}
-                    onChange={(e) => setProdName(e.target.value)}
-                    placeholder="Ürün (ör: Protein Shake)"
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={prodPrice}
-                    onChange={(e) => setProdPrice(e.target.value)}
-                    placeholder="Fiyat (TL)"
-                    className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
-                  />
-                  <input
-                    type="number"
-                    value={prodStock}
-                    onChange={(e) => setProdStock(e.target.value)}
-                    placeholder="Stok"
-                    className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-emerald-500 px-3 py-2 font-semibold text-slate-950 hover:bg-emerald-400"
-                  >
-                    + Ürün
-                  </button>
-                </form>
-
-                <div className="mt-4 space-y-1.5 text-xs">
-                  {products.length === 0 ? (
-                    <p className="text-slate-400">Henüz ürün eklenmedi.</p>
-                  ) : (
-                    products.map((pr) => (
-                      <div
-                        key={pr.id}
-                        className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-3 py-2"
-                      >
-                        <span className="font-medium text-white">{pr.name}</span>
-                        <span className="font-mono-tabular text-emerald-400">
-                          {formatTRY(pr.price)} • Stok: {pr.stock_quantity}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </section>
-
-              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-white">Hızlı POS Satışı & E-Cüzdan</h2>
-                  {walletBalance !== null && (
-                    <span className="font-mono-tabular text-xs font-semibold text-emerald-400">
-                      Cüzdan: {formatTRY(walletBalance)}
-                    </span>
-                  )}
-                </div>
-                <div className="mt-4 flex gap-2 text-xs">
-                  <input
-                    type="number"
-                    value={topupAmount}
-                    onChange={(e) => setTopupAmount(e.target.value)}
-                    className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleWalletTopup}
-                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 font-semibold text-emerald-300 hover:bg-emerald-500/20"
-                  >
-                    Seçili Üye E-Cüzdana Yükle
-                  </button>
-                </div>
-
-                <form onSubmit={handlePosSell} className="mt-3 flex flex-wrap gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <select
-                    value={posProductId}
-                    onChange={(e) => setPosProductId(e.target.value)}
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    value={selectedBranchId}
+                    onChange={(e) => setSelectedBranchId(e.target.value)}
+                    className="rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-xs font-medium text-white"
                   >
-                    {products.map((pr) => (
-                      <option key={pr.id} value={pr.id}>
-                        {pr.name} ({pr.price} TL)
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} (Kapasite: {b.max_capacity})
                       </option>
                     ))}
                   </select>
-                  <select
-                    value={posSource}
-                    onChange={(e) => setPosSource(e.target.value)}
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
-                  >
-                    <option value="pos">POS</option>
-                    <option value="cash">Nakit</option>
-                    <option value="wallet">E-Cüzdan</option>
-                  </select>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-emerald-500 px-4 py-2 font-semibold text-slate-950 hover:bg-emerald-400"
-                  >
-                    Satış Yap
-                  </button>
-                </form>
-              </section>
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-xs font-medium text-white"
+                  />
+                </div>
+              </div>
+
+              {feedback && (
+                <div
+                  className={`rounded-xl border p-3 text-sm ${
+                    feedback.type === "ok"
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                      : "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                  }`}
+                >
+                  {feedback.msg}
+                </div>
+              )}
+
+              {/* TAB 1: DASHBOARD */}
+              {activeTab === "dashboard" && (
+                <div className="space-y-6">
+                  {kpiData && (
+                    <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                      <div className="rounded-xl border border-slate-800 bg-[#0D1322] p-4">
+                        <div className="text-xs text-slate-400">Aktif Üyelik</div>
+                        <div className="font-mono-tabular mt-1 text-2xl font-bold text-white">
+                          {kpiData.kpis.active_memberships}
+                        </div>
+                        <div className="mt-1 text-xs text-amber-300">
+                          7 günde bitecek: {kpiData.kpis.expiring_in_7_days}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-[#0D1322] p-4">
+                        <div className="text-xs text-slate-400">Bugünkü Giriş</div>
+                        <div className="font-mono-tabular mt-1 text-2xl font-bold text-white">
+                          {kpiData.kpis.today_checkins}
+                        </div>
+                        <div className="mt-1 text-xs text-slate-400">
+                          Rezervasyon: {kpiData.kpis.today_confirmed_bookings}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-[#0D1322] p-4">
+                        <div className="text-xs text-slate-400">Günlük Tahsilat</div>
+                        <div className="font-mono-tabular mt-1 text-2xl font-bold text-emerald-400">
+                          {formatTRY(kpiData.kpis.today_revenue_collected)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-[#0D1322] p-4">
+                        <div className="text-xs text-slate-400">Açık Bakım Bileti</div>
+                        <div className="font-mono-tabular mt-1 text-2xl font-bold text-white">
+                          {kpiData.kpis.open_maintenance_tickets}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                    <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-base font-semibold text-white">Anlık Salon Doluluğu</h2>
+                        {occupancy?.is_estimated && (
+                          <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300">
+                            Tahmini (Auto-checkout: {occupancy.auto_checkout_count})
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-4 flex items-baseline gap-2">
+                        <span className="font-mono-tabular text-4xl font-bold text-emerald-400">
+                          {occupancy ? occupancy.current_inside : "—"}
+                        </span>
+                        <span className="text-sm text-slate-400">
+                          / {occupancy ? occupancy.max_capacity : "—"} kişi içeride
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Giriş/çıkış kayıtlarından hesaplanır; rezervasyon sayısından ayrıdır.
+                      </p>
+                    </section>
+
+                    <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                      <h2 className="text-base font-semibold text-white">Hızlı QR Check-in</h2>
+                      <form onSubmit={handleQrCheckIn} className="mt-4 flex gap-2">
+                        <input
+                          type="text"
+                          value={qrInput}
+                          onChange={(e) => setQrInput(e.target.value)}
+                          placeholder="Tek kullanımlık QR token yapıştırın..."
+                          className="flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                        >
+                          Giriş Onayla
+                        </button>
+                      </form>
+                    </section>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: MEMBERS */}
+              {activeTab === "members" && (
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-5">
+                    <h2 className="text-base font-semibold text-white">Yeni Üye Kaydı</h2>
+                    <form onSubmit={handleCreateMember} className="mt-4 space-y-3">
+                      <input
+                        type="text"
+                        required
+                        value={firstName}
+                        onChange={(e) => setFirstName(e.target.value)}
+                        placeholder="Ad"
+                        className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={lastName}
+                        onChange={(e) => setLastName(e.target.value)}
+                        placeholder="Soyad"
+                        className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="Telefon (+90555...)"
+                        className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                      />
+                      <button
+                        type="submit"
+                        className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                      >
+                        Üye Kaydını Oluştur
+                      </button>
+                    </form>
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-7">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-base font-semibold text-white">
+                        Kayıtlı Üyeler ({members.length})
+                      </h2>
+                      <span className="text-xs text-slate-400">
+                        Cari incelemek için üyeye tıklayın
+                      </span>
+                    </div>
+                    <div className="mt-4 max-h-96 space-y-2 overflow-y-auto pr-1">
+                      {members.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            handleInspectLedger(m.id);
+                            setActiveTab("billing");
+                          }}
+                          className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-[#060913] px-4 py-3 text-left text-xs transition hover:border-emerald-500/40"
+                        >
+                          <div>
+                            <div className="text-sm font-semibold text-white">
+                              {m.first_name} {m.last_name}
+                            </div>
+                            <div className="text-slate-400">{m.email || "E-posta yok"}</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="font-mono-tabular text-slate-200">{m.phone}</div>
+                            <div className="text-[11px] text-emerald-400">Cari Gör →</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {/* TAB 3: BILLING */}
+              {activeTab === "billing" && (
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-5">
+                    <h2 className="text-base font-semibold text-white">
+                      Paket Başlat & Tahsilat Al
+                    </h2>
+                    <div className="mt-4 space-y-3">
+                      <select
+                        value={payMemberId}
+                        onChange={(e) => handleInspectLedger(e.target.value)}
+                        className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                      >
+                        {members.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.first_name} {m.last_name} ({m.phone})
+                          </option>
+                        ))}
+                      </select>
+
+                      <div className="flex gap-2">
+                        <select
+                          value={payPlanId}
+                          onChange={(e) => setPayPlanId(e.target.value)}
+                          className="flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-xs text-white"
+                        >
+                          {plans.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} — {formatTRY(p.price)}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={handleAssignMembership}
+                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          Paket Başlat
+                        </button>
+                      </div>
+
+                      <form onSubmit={handleRecordPayment} className="flex gap-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={payAmount}
+                          onChange={(e) => setPayAmount(e.target.value)}
+                          placeholder="Tahsilat (TL)"
+                          className="flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                        />
+                        <select
+                          value={payMethod}
+                          onChange={(e) => setPayMethod(e.target.value)}
+                          className="rounded-lg border border-slate-700 bg-[#060913] px-2.5 py-2 text-xs text-white"
+                        >
+                          <option value="pos">POS</option>
+                          <option value="cash">Nakit</option>
+                          <option value="bank_transfer">Havale</option>
+                        </select>
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                        >
+                          Tahsilat
+                        </button>
+                      </form>
+                    </div>
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-7">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-base font-semibold text-white">Cari Hesap Defteri</h2>
+                      {selectedLedger && (
+                        <span className="font-mono-tabular text-sm font-bold text-emerald-400">
+                          Net Borç: {formatTRY(selectedLedger.net_balance)}
+                        </span>
+                      )}
+                    </div>
+                    {!selectedLedger ? (
+                      <p className="mt-4 text-sm text-slate-400">
+                        Cari hareketleri görmek için sol taraftan bir üye seçin.
+                      </p>
+                    ) : (
+                      <div className="mt-4 max-h-80 space-y-2 overflow-y-auto text-xs">
+                        {selectedLedger.entries.map((ent) => (
+                          <div
+                            key={ent.id}
+                            className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#060913] px-3 py-2.5"
+                          >
+                            <span className="text-slate-200">{ent.description}</span>
+                            <span
+                              className={`font-mono-tabular font-semibold ${
+                                ent.direction === "debit" ? "text-amber-300" : "text-emerald-400"
+                              }`}
+                            >
+                              {ent.direction === "debit" ? "+" : "-"}
+                              {formatTRY(ent.amount)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* TAB 4: SLOTS */}
+              {activeTab === "slots" && (
+                <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="text-base font-semibold text-white">
+                      Zaman Dilimleri ve Rezervasyon Kontenjanı ({date})
+                    </h2>
+                    <form onSubmit={handleCreateSlot} className="flex items-center gap-2 text-xs">
+                      <input
+                        type="time"
+                        value={slotStart}
+                        onChange={(e) => setSlotStart(e.target.value)}
+                        className="rounded-lg border border-slate-700 bg-[#060913] px-2 py-1.5 text-white"
+                      />
+                      <span>–</span>
+                      <input
+                        type="time"
+                        value={slotEnd}
+                        onChange={(e) => setSlotEnd(e.target.value)}
+                        className="rounded-lg border border-slate-700 bg-[#060913] px-2 py-1.5 text-white"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-emerald-400"
+                      >
+                        + Slot Ekle
+                      </button>
+                    </form>
+                  </div>
+                  {slots.length === 0 ? (
+                    <p className="mt-4 text-sm text-slate-400">
+                      Seçili tarih için tanımlı zaman dilimi bulunamadı.
+                    </p>
+                  ) : (
+                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {slots.map((s) => (
+                        <div
+                          key={s.id}
+                          className="rounded-xl border border-slate-800 bg-[#060913] p-4"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono-tabular font-semibold text-white">
+                              {s.start_time.slice(0, 5)} – {s.end_time.slice(0, 5)}
+                            </span>
+                            <span className="rounded-md bg-slate-800 px-2 py-0.5 text-xs text-slate-200">
+                              {s.density_label}
+                            </span>
+                          </div>
+                          <div className="mt-2 text-xs text-slate-400">
+                            Rezervasyon: {s.reserved_count} / {s.max_capacity} • Açık Yer:{" "}
+                            <strong className="text-emerald-400">{s.available_spots}</strong>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* TAB 5: MINI POS */}
+              {activeTab === "pos" && (
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                    <h2 className="text-base font-semibold text-white">Mini POS Ürün Kataloğu</h2>
+                    <form onSubmit={handleCreateProduct} className="mt-4 flex flex-wrap gap-2 text-xs">
+                      <input
+                        type="text"
+                        value={prodName}
+                        onChange={(e) => setProdName(e.target.value)}
+                        placeholder="Ürün (ör: Protein Shake)"
+                        className="flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-white"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={prodPrice}
+                        onChange={(e) => setProdPrice(e.target.value)}
+                        placeholder="Fiyat (TL)"
+                        className="w-24 rounded-lg border border-slate-700 bg-[#060913] px-2.5 py-2 text-white"
+                      />
+                      <input
+                        type="number"
+                        value={prodStock}
+                        onChange={(e) => setProdStock(e.target.value)}
+                        placeholder="Stok"
+                        className="w-20 rounded-lg border border-slate-700 bg-[#060913] px-2.5 py-2 text-white"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-emerald-500 px-3 py-2 font-semibold text-slate-950 hover:bg-emerald-400"
+                      >
+                        + Ürün
+                      </button>
+                    </form>
+
+                    <div className="mt-4 space-y-1.5 text-xs">
+                      {products.length === 0 ? (
+                        <p className="text-slate-400">Henüz ürün eklenmedi.</p>
+                      ) : (
+                        products.map((pr) => (
+                          <div
+                            key={pr.id}
+                            className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#060913] px-3 py-2"
+                          >
+                            <span className="font-medium text-white">{pr.name}</span>
+                            <span className="font-mono-tabular text-emerald-400">
+                              {formatTRY(pr.price)} • Stok: {pr.stock_quantity}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-base font-semibold text-white">
+                        Hızlı POS Satışı & E-Cüzdan
+                      </h2>
+                      {walletBalance !== null && (
+                        <span className="font-mono-tabular text-xs font-semibold text-emerald-400">
+                          Cüzdan: {formatTRY(walletBalance)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-4 space-y-3 text-xs">
+                      <select
+                        value={payMemberId}
+                        onChange={(e) => setPayMemberId(e.target.value)}
+                        className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-white"
+                      >
+                        {members.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.first_name} {m.last_name} ({m.phone})
+                          </option>
+                        ))}
+                      </select>
+
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          value={topupAmount}
+                          onChange={(e) => setTopupAmount(e.target.value)}
+                          className="w-28 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleWalletTopup}
+                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          Seçili Üye E-Cüzdana Yükle
+                        </button>
+                      </div>
+
+                      <form onSubmit={handlePosSell} className="flex flex-wrap gap-2">
+                        <select
+                          value={posProductId}
+                          onChange={(e) => setPosProductId(e.target.value)}
+                          className="flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-white"
+                        >
+                          {products.map((pr) => (
+                            <option key={pr.id} value={pr.id}>
+                              {pr.name} ({formatTRY(pr.price)})
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={posSource}
+                          onChange={(e) => setPosSource(e.target.value)}
+                          className="rounded-lg border border-slate-700 bg-[#060913] px-2.5 py-2 text-white"
+                        >
+                          <option value="pos">POS</option>
+                          <option value="cash">Nakit</option>
+                          <option value="wallet">E-Cüzdan</option>
+                        </select>
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-emerald-500 px-4 py-2 font-semibold text-slate-950 hover:bg-emerald-400"
+                        >
+                          Satış Yap
+                        </button>
+                      </form>
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {/* TAB 6: RETENTION */}
+              {activeTab === "retention" && (
+                <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-base font-semibold text-white">
+                        Kayıp Önleme Radarı (14+ Gün Gelmeyen Aktif Üyeler)
+                      </h2>
+                      <p className="text-xs text-slate-400">
+                        Aktif paketi olup son 14 günde giriş yapmayan üyelerle proaktif iletişim kurun
+                      </p>
+                    </div>
+                    <span className="rounded-md bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-300">
+                      {inactiveMembers.length} üye
+                    </span>
+                  </div>
+                  {inactiveMembers.length === 0 ? (
+                    <p className="mt-4 text-sm text-slate-400">
+                      Şu an 14+ gündür gelmeyen aktif üye bulunmuyor.
+                    </p>
+                  ) : (
+                    <div className="mt-4 space-y-2">
+                      {inactiveMembers.map((im) => (
+                        <div
+                          key={im.member_id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#060913] px-4 py-3 text-xs"
+                        >
+                          <div>
+                            <div className="font-semibold text-white">
+                              {im.full_name} ({im.phone})
+                            </div>
+                            <div className="text-slate-400">
+                              Son girişten bu yana: {im.days_since_last_visit} gün • Üyelik bitiş:{" "}
+                              {im.membership_end_date}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRetentionNudge(im.member_id, im.full_name)}
+                            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                          >
+                            Sizi Özledik Gönder
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
           </div>
         )}
