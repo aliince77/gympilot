@@ -965,11 +965,11 @@ export default function BusinessPage() {
                         ))}
                       </select>
 
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <select
                           value={payPlanId}
                           onChange={(e) => setPayPlanId(e.target.value)}
-                          className="flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-xs text-white"
+                          className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-xs text-white"
                         >
                           {plans.map((p) => (
                             <option key={p.id} value={p.id}>
@@ -980,25 +980,25 @@ export default function BusinessPage() {
                         <button
                           type="button"
                           onClick={handleAssignMembership}
-                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                          className="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
                         >
                           Paket Başlat
                         </button>
                       </div>
 
-                      <form onSubmit={handleRecordPayment} className="flex gap-2">
+                      <form onSubmit={handleRecordPayment} className="flex flex-wrap gap-2">
                         <input
                           type="number"
                           step="0.01"
                           value={payAmount}
                           onChange={(e) => setPayAmount(e.target.value)}
                           placeholder="Tahsilat (TL)"
-                          className="flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                          className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
                         />
                         <select
                           value={payMethod}
                           onChange={(e) => setPayMethod(e.target.value)}
-                          className="rounded-lg border border-slate-700 bg-[#060913] px-2.5 py-2 text-xs text-white"
+                          className="shrink-0 rounded-lg border border-slate-700 bg-[#060913] px-2.5 py-2 text-xs text-white"
                         >
                           <option value="pos">POS</option>
                           <option value="cash">Nakit</option>
@@ -1006,9 +1006,9 @@ export default function BusinessPage() {
                         </select>
                         <button
                           type="submit"
-                          className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                          className="shrink-0 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
                         >
-                          Tahsilat
+                          Tahsilat Al
                         </button>
                       </form>
                     </div>
