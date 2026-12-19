@@ -3,6 +3,7 @@ from .views import (
     BillingBalanceReportView,
     MemberLedgerView,
     MemberWalletView,
+    MyLedgerView,
     PaymentCreateView,
     PaymentGatewayWebhookView,
     PaymentRefundView,
@@ -12,6 +13,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("my-ledger/", MyLedgerView.as_view(), name="my-ledger"),
     path("members/<uuid:member_id>/ledger/", MemberLedgerView.as_view(), name="member-ledger"),
     path("members/<uuid:member_id>/wallet/", MemberWalletView.as_view(), name="member-wallet"),
     path("reports/balances/", BillingBalanceReportView.as_view(), name="billing-balance-report"),

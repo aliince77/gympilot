@@ -16,8 +16,22 @@ export default function App() {
   const [password, setPassword] = useState("demo1234");
   const [token, setToken] = useState<string | null>(null);
   const [tenantId, setTenantId] = useState<string | null>(null);
+  const [memberId, setMemberId] = useState<string | null>(null);
+  const [netBalance, setNetBalance] = useState<string | null>(null);
+  const [payAmount, setPayAmount] = useState("250");
   const [qrToken, setQrToken] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
+
+  const fetchMyLedger = async (accessToken: string, tId: string) => {
+    const lRes = await fetch(`${API_URL}/billing/my-ledger/`, {
+      headers: { Authorization: `Bearer ${accessToken}`, "X-Tenant-ID": tId },
+    });
+    if (lRes.ok) {
+      const lData = await lRes.json();
+      setMemberId(lData.member_id);
+      setNetBalance(lData.net_balance);
+    }
+  };
 
   const handleLogin = async () => {
     try {
@@ -35,8 +49,10 @@ export default function App() {
       });
       const me = await meRes.json();
       if (me.tenants?.length > 0) {
-        setTenantId(me.tenants[0].tenant_id);
+        const tId = me.tenants[0].tenant_id;
+        setTenantId(tId);
         setStatusMsg(`Hoş geldiniz: ${me.tenants[0].tenant_name}`);
+        await fetchMyLedger(data.access, tId);
       }
     } catch (e: unknown) {
       setStatusMsg(e instanceof Error ? e.message : "Hata oluştu");
@@ -58,6 +74,27 @@ export default function App() {
       setQrToken(data.qr_token);
     } catch (e: unknown) {
       setStatusMsg(e instanceof Error ? e.message : "QR hatası");
+    }
+  };
+
+  const handleMobilePay = async () => {
+    if (!token || !tenantId || !memberId || !payAmount) return;
+    try {
+      const res = await fetch(`${API_URL}/billing/payments/`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          "X-Tenant-ID": tenantId,
+          "Idempotency-Key": `${Date.now()}-${Math.random()}`,
+        },
+        body: JSON.stringify({ member_id: memberId, amount: payAmount, method: "online" }),
+      });
+      if (!res.ok) throw new Error("Ödeme başarısız");
+      setStatusMsg("Online ödeme onaylandı!");
+      await fetchMyLedger(token, tenantId);
+    } catch (e: unknown) {
+      setStatusMsg(e instanceof Error ? e.message : "Ödeme hatası");
     }
   };
 
@@ -98,6 +135,21 @@ export default function App() {
               <Text style={styles.buttonText}>Tek Kullanımlık QR Üret</Text>
             </TouchableOpacity>
             {qrToken && <Text style={styles.qrBox}>{qrToken}</Text>}
+
+            <Text style={[styles.cardTitle, { marginTop: 20 }]}>
+              Kalan Borç: {netBalance ?? "—"} TL
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={payAmount}
+              onChangeText={setPayAmount}
+              keyboardType="numeric"
+              placeholder="Ödenecek tutar (TL)"
+              placeholderTextColor="#64748B"
+            />
+            <TouchableOpacity style={styles.button} onPress={handleMobilePay}>
+              <Text style={styles.buttonText}>Uygulama İçi Online Öde</Text>
+            </TouchableOpacity>
           </View>
         )}
 

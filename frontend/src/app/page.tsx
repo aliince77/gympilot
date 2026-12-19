@@ -131,6 +131,9 @@ export default function HomePage() {
             <a href="#moduller" className="transition hover:text-white">
               Modüller
             </a>
+            <a href="#mobil-uygulama" className="transition hover:text-white">
+              Mobil Uygulama
+            </a>
             <a href="#roller" className="transition hover:text-white">
               Kimler İçin?
             </a>
@@ -313,6 +316,93 @@ export default function HomePage() {
               <p className="mt-2 text-sm leading-relaxed text-slate-400">{item.desc}</p>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* Mobile App Showcase */}
+      <section id="mobil-uygulama" className="border-t border-slate-800/70 bg-[#0D1322]/30">
+        <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 px-4 py-16 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              GymPilot Mobil & PWA Deneyimi
+            </span>
+            <h2 className="font-display mt-2 text-2xl font-bold text-white sm:text-3xl">
+              Üyenizin Cebindeki Dijital Spor & Beslenme Asistanı
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-300">
+              Üyeleriniz iOS/Android (Expo) veya mobil tarayıcı (PWA) üzerinden resepsiyona
+              ihtiyaç duymadan tüm işlemlerini tek ekrandan yönetir:
+            </p>
+            <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
+              <div className="rounded-xl border border-slate-800 bg-[#0D1322] p-4">
+                <div className="font-semibold text-emerald-300">1. 45 Sn Tek Kullanımlık QR</div>
+                <p className="mt-1 text-slate-400">
+                  Turnike ve resepsiyonda ekran görüntüsü paylaşımını engelleyen dinamik geçiş.
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#0D1322] p-4">
+                <div className="font-semibold text-emerald-300">2. Uygulama İçi Online Ödeme</div>
+                <p className="mt-1 text-slate-400">
+                  Üyelik taksitlerini, kalan borcu ve e-cüzdan bakiyesini doğrudan mobilden öder.
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#0D1322] p-4">
+                <div className="font-semibold text-emerald-300">3. Kişisel Diyet & YouTube Tarif</div>
+                <p className="mt-1 text-slate-400">
+                  Antrenman gününe göre Kahvaltı/Öğle/Akşam menü kombinasyonları ve tarifler.
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-[#0D1322] p-4">
+                <div className="font-semibold text-emerald-300">4. Tarih/Saatli Gelişim Fotoğrafı</div>
+                <p className="mt-1 text-slate-400">
+                  Fiziksel değişim fotoğraflarını KVKK gizliliğiyle tarih ve saat damgalı saklar.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-center lg:col-span-5">
+            <div className="w-80 rounded-[2.5rem] border-4 border-slate-800 bg-[#0D1322] p-5 shadow-2xl">
+              <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-slate-700" />
+              <div className="flex items-center justify-between">
+                <BrandLogo size="sm" />
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  Aktif Üye
+                </span>
+              </div>
+
+              <div className="mt-4 rounded-xl border border-emerald-500/30 bg-[#060913] p-3 text-center">
+                <div className="text-[10px] text-slate-400">Turnike Giriş Kodu (45 sn)</div>
+                <div className="font-mono-tabular mt-1 text-xs font-bold tracking-wider text-emerald-400">
+                  GP-45S-8F2A-9C1D
+                </div>
+              </div>
+
+              <div className="mt-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between rounded-lg bg-[#141C2F] px-3 py-2">
+                  <span className="text-white">18:00 – 19:00</span>
+                  <span className="text-emerald-400">Sakin • Rezervasyon ✓</span>
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-[#141C2F] px-3 py-2">
+                  <span className="text-white">Akşam Ne Yesem?</span>
+                  <span className="text-rose-300">▶ YouTube Tarif</span>
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-[#141C2F] px-3 py-2">
+                  <span className="text-white">Kalan Borç: 450,00 ₺</span>
+                  <span className="rounded bg-emerald-500 px-2 py-0.5 text-[10px] font-bold text-slate-950">
+                    Online Öde
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-4 border-t border-slate-800 pt-2.5 text-center text-[10px] text-slate-400">
+                <span className="font-semibold text-emerald-400">Ana</span>
+                <span>Saatler</span>
+                <span>Diyet</span>
+                <span>Ödeme</span>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 

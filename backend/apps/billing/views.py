@@ -69,21 +69,34 @@ class MemberLedgerView(APIView):
 
 
 class PaymentCreateView(APIView):
-    """Records a payment idempotently using Idempotency-Key header."""
+    """Records a payment idempotently using Idempotency-Key header (supports Member online self-pay)."""
 
     permission_classes = [HasTenantRole]
-    allowed_roles = [RoleChoices.OWNER, RoleChoices.ACCOUNTANT, RoleChoices.RECEPTION]
+    allowed_roles = [
+        RoleChoices.OWNER,
+        RoleChoices.ACCOUNTANT,
+        RoleChoices.RECEPTION,
+        RoleChoices.MEMBER,
+    ]
 
     def post(self, request):
         idempotency_key = request.headers.get("Idempotency-Key")
         if not idempotency_key:
             raise ValidationError({"Idempotency-Key": "Idempotency-Key başlığı zorunludur."})
 
+        memberships = get_active_tenant_memberships(request)
+        staff_roles = {RoleChoices.OWNER, RoleChoices.ACCOUNTANT, RoleChoices.RECEPTION}
+        is_staff = any(m.role in staff_roles for m in memberships)
+
         serializer = CreatePaymentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
         member = get_object_or_404(Member, id=data["member_id"], tenant=request.tenant)
+        if not is_staff and member.user_id != request.user.id:
+            raise PermissionDenied("Başka bir üye adına ödeme yapamazsınız.")
+
+        method = data["method"] if is_staff else PaymentMethod.ONLINE
         membership = None
         if data.get("membership_id"):
             membership = get_object_or_404(
@@ -95,9 +108,9 @@ class PaymentCreateView(APIView):
             member=member,
             membership=membership,
             amount=data["amount"],
-            method=data["method"],
+            method=method,
             idempotency_key=idempotency_key,
-            note=data["note"],
+            note=data["note"] or ("Üye uygulama içi online ödeme" if not is_staff else ""),
         )
         log_audit_event(
             tenant=request.tenant,
@@ -378,6 +391,28 @@ class BillingBalanceReportView(APIView):
                 "grand_total_credit": str(grand_credit),
                 "grand_net_balance": str(grand_debit - grand_credit),
                 "members": rows,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class MyLedgerView(APIView):
+    """Convenience endpoint for authenticated member's own balance, entries, and wallet."""
+
+    permission_classes = [HasTenantRole]
+    allowed_roles = [RoleChoices.MEMBER, RoleChoices.OWNER, RoleChoices.MANAGER]
+
+    def get(self, request):
+        member = Member.objects.filter(tenant=request.tenant, user=request.user).first()
+        if not member:
+            raise PermissionDenied("Üye profili bulunamadı.")
+        entries = LedgerEntry.objects.filter(tenant=request.tenant, member=member)
+        return Response(
+            {
+                "member_id": str(member.id),
+                "net_balance": str(calculate_member_balance(request.tenant, member)),
+                "wallet_balance": str(get_wallet_balance(request.tenant, member)),
+                "entries": LedgerEntrySerializer(entries, many=True).data,
             },
             status=status.HTTP_200_OK,
         )

@@ -316,6 +316,10 @@ export interface ProgressPhotoRecord {
   is_private: boolean;
 }
 
+export interface MyLedgerResponse extends MemberLedgerResponse {
+  wallet_balance: string;
+}
+
 export function getPortalForRole(role: string | null): "/business" | "/coach" | "/member" {
   if (role === "member") return "/member";
   if (role === "trainer" || role === "group_instructor") return "/coach";

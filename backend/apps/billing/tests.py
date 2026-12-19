@@ -267,3 +267,54 @@ def test_rpt01_billing_balance_report():
     assert Decimal(rep.json()["grand_total_credit"]) == Decimal("500.00")
     assert Decimal(rep.json()["grand_net_balance"]) == Decimal("1000.00")
     assert rep.json()["members"][0]["last_transaction_at"] is not None
+
+
+@pytest.mark.django_db
+def test_pay_mem01_member_self_service_online_payment_and_isolation():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    u1 = User.objects.create_user(username="u1", password="pw")
+    u2 = User.objects.create_user(username="u2", password="pw")
+    TenantMembership.objects.create(user=u1, tenant=tenant, role=RoleChoices.MEMBER)
+    TenantMembership.objects.create(user=u2, tenant=tenant, role=RoleChoices.MEMBER)
+
+    m1 = Member.objects.create(tenant=tenant, user=u1, first_name="Ali", last_name="A", phone="5551")
+    m2 = Member.objects.create(tenant=tenant, user=u2, first_name="Veli", last_name="B", phone="5552")
+
+    from apps.billing.models import LedgerDirection, LedgerEntry, LedgerEntryType
+
+    LedgerEntry.objects.create(
+        tenant=tenant,
+        member=m1,
+        entry_type=LedgerEntryType.MEMBERSHIP_CHARGE,
+        direction=LedgerDirection.DEBIT,
+        amount=Decimal("1000.00"),
+        description="Aylık Paket",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=u1)
+
+    my_res = client.get("/api/v1/billing/my-ledger/", HTTP_X_TENANT_ID=str(tenant.id))
+    assert my_res.status_code == 200
+    assert Decimal(my_res.json()["net_balance"]) == Decimal("1000.00")
+
+    # u1 pays 400 TL online
+    pay_res = client.post(
+        "/api/v1/billing/payments/",
+        {"member_id": str(m1.id), "amount": "400.00", "method": "online"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+    assert pay_res.status_code == 201
+    assert pay_res.json()["method"] == "online"
+
+    # u1 cannot pay for u2 -> 403
+    other_res = client.post(
+        "/api/v1/billing/payments/",
+        {"member_id": str(m2.id), "amount": "100.00", "method": "online"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+    assert other_res.status_code == 403

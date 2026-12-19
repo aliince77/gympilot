@@ -9,9 +9,11 @@ import {
   AuthMeResponse,
   Branch,
   DietPlan,
+  formatTRY,
   getStoredAuth,
   GroupClassSession,
   MealSuggestionResponse,
+  MyLedgerResponse,
   OccupancyStatus,
   ProgressMeasurement,
   ProgressPhotoRecord,
@@ -38,6 +40,8 @@ export default function MemberPage() {
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoCaption, setPhotoCaption] = useState("");
   const [photoPrivate, setPhotoPrivate] = useState(true);
+  const [myLedger, setMyLedger] = useState<MyLedgerResponse | null>(null);
+  const [payAmt, setPayAmt] = useState("");
   const [weightKg, setWeightKg] = useState("");
   const [isPrivate, setIsPrivate] = useState(true);
   const [aiQuestion, setAiQuestion] = useState("");
@@ -54,7 +58,7 @@ export default function MemberPage() {
     const { token, tenantId } = getStoredAuth();
     if (!token || !tenantId) return;
     try {
-      const [meData, branchList, progData, clsData, prgData, dietData, photoData] = await Promise.all([
+      const [meData, branchList, progData, clsData, prgData, dietData, photoData, ledgerData] = await Promise.all([
         apiFetch<AuthMeResponse>("/auth/me/", { tenantId: null }),
         apiFetch<{ results?: Branch[] } | Branch[]>("/branches/"),
         apiFetch<WorkoutProgram[]>("/workouts/programs/"),
@@ -66,6 +70,7 @@ export default function MemberPage() {
         apiFetch<{ results?: ProgressPhotoRecord[] } | ProgressPhotoRecord[]>(
           "/workouts/progress-photos/"
         ).catch(() => []),
+        apiFetch<MyLedgerResponse>("/billing/my-ledger/").catch(() => null),
       ]);
       setMe(meData);
       const list = Array.isArray(branchList) ? branchList : branchList.results || [];
@@ -76,6 +81,7 @@ export default function MemberPage() {
       setDietPlans(Array.isArray(dietData) ? dietData : []);
       const phList = Array.isArray(photoData) ? photoData : photoData.results || [];
       setProgressPhotos(phList);
+      setMyLedger(ledgerData);
       if (list.length > 0 && !selectedBranchId) setSelectedBranchId(list[0].id);
     } catch (err) {
       setFeedback({
@@ -206,6 +212,35 @@ export default function MemberPage() {
       setFeedback({
         type: "err",
         msg: err instanceof ApiError ? err.message : "Fotoğraf yüklenemedi.",
+      });
+    }
+  };
+
+  const handleMemberOnlinePay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!myLedger || !payAmt) return;
+    setFeedback(null);
+    try {
+      const idempotencyKey =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random()}`;
+      await apiFetch("/billing/payments/", {
+        method: "POST",
+        idempotencyKey,
+        body: JSON.stringify({
+          member_id: myLedger.member_id,
+          amount: payAmt,
+          method: "online",
+        }),
+      });
+      setPayAmt("");
+      setFeedback({ type: "ok", msg: "Online ödemeniz onaylandı ve bakiyenize işlendi." });
+      await loadBase();
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? err.message : "Ödeme tamamlanamadı.",
       });
     }
   };
@@ -596,6 +631,80 @@ export default function MemberPage() {
                 </div>
               )}
             </section>
+
+            {/* Member Self-Service Payments & Wallet */}
+            {myLedger && (
+              <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-white">
+                      Ödemelerim & Online Tahsilat
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Kalan borcunuzu güvenli online ödeme ile doğrudan uygulama içinden ödeyin.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-4 text-xs">
+                    <div>
+                      <span className="text-slate-400">E-Cüzdan: </span>
+                      <strong className="font-mono-tabular text-emerald-400">
+                        {formatTRY(myLedger.wallet_balance)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Kalan Borç: </span>
+                      <strong className="font-mono-tabular text-amber-300">
+                        {formatTRY(myLedger.net_balance)}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+
+                <form onSubmit={handleMemberOnlinePay} className="mt-4 flex flex-wrap gap-2">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    value={payAmt}
+                    onChange={(e) => setPayAmt(e.target.value)}
+                    placeholder="Ödenecek Tutar (TL)"
+                    className="flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Online Öde
+                  </button>
+                </form>
+
+                {myLedger.entries.length > 0 && (
+                  <div className="mt-4 max-h-40 space-y-1.5 overflow-y-auto text-xs">
+                    {myLedger.entries.slice(0, 6).map((ent) => (
+                      <div
+                        key={ent.id}
+                        className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#060913] px-3 py-2"
+                      >
+                        <div>
+                          <div className="text-slate-200">{ent.description}</div>
+                          <div className="font-mono-tabular text-[10px] text-slate-500">
+                            {new Date(ent.created_at).toLocaleString("tr-TR")}
+                          </div>
+                        </div>
+                        <span
+                          className={`font-mono-tabular font-semibold ${
+                            ent.direction === "debit" ? "text-amber-300" : "text-emerald-400"
+                          }`}
+                        >
+                          {ent.direction === "debit" ? "+" : "-"}
+                          {formatTRY(ent.amount)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
 
             <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
               <h2 className="text-base font-semibold text-white">GymPilot AI Coach</h2>
