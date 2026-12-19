@@ -57,6 +57,7 @@ export default function BusinessPage() {
   const [branchCapEdit, setBranchCapEdit] = useState("60");
   const [branchAutoCheckoutEdit, setBranchAutoCheckoutEdit] = useState("120");
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [memberSearch, setMemberSearch] = useState("");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [qrInput, setQrInput] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -495,6 +496,15 @@ export default function BusinessPage() {
 
   const activeTenant = me?.tenants.find((t) => t.tenant_id === tenantId);
 
+  const normalizedQuery = memberSearch.trim().toLowerCase();
+  const filteredMembers = normalizedQuery
+    ? members.filter((m) =>
+        `${m.first_name} ${m.last_name} ${m.phone} ${m.email || ""}`
+          .toLowerCase()
+          .includes(normalizedQuery)
+      )
+    : members;
+
   const sidebarItems: { id: BusinessTab; label: string; badge?: string | number }[] = [
     { id: "dashboard", label: "Dashboard & Doluluk" },
     { id: "members", label: "Üye İşlemleri", badge: members.length },
@@ -909,37 +919,47 @@ export default function BusinessPage() {
                   </div>
 
                   <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-7">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-base font-semibold text-white">
-                        Kayıtlı Üyeler ({members.length})
+                        Kayıtlı Üyeler ({filteredMembers.length} / {members.length})
                       </h2>
-                      <span className="text-xs text-slate-400">
-                        Cari incelemek için üyeye tıklayın
-                      </span>
+                      <input
+                        type="search"
+                        value={memberSearch}
+                        onChange={(e) => setMemberSearch(e.target.value)}
+                        placeholder="Ad, soyad veya telefon ara..."
+                        className="w-full sm:w-64 rounded-lg border border-slate-700 bg-[#060913] px-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      />
                     </div>
                     <div className="mt-4 max-h-96 space-y-2 overflow-y-auto pr-1">
-                      {members.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => {
-                            handleInspectLedger(m.id);
-                            setActiveTab("billing");
-                          }}
-                          className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-[#060913] px-4 py-3 text-left text-xs transition hover:border-emerald-500/40"
-                        >
-                          <div>
-                            <div className="text-sm font-semibold text-white">
-                              {m.first_name} {m.last_name}
+                      {filteredMembers.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-slate-400">
+                          Aramayla eşleşen üye bulunamadı.
+                        </p>
+                      ) : (
+                        filteredMembers.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              handleInspectLedger(m.id);
+                              setActiveTab("billing");
+                            }}
+                            className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-[#060913] px-4 py-3 text-left text-xs transition hover:border-emerald-500/40"
+                          >
+                            <div>
+                              <div className="text-sm font-semibold text-white">
+                                {m.first_name} {m.last_name}
+                              </div>
+                              <div className="text-slate-400">{m.email || "E-posta yok"}</div>
                             </div>
-                            <div className="text-slate-400">{m.email || "E-posta yok"}</div>
-                          </div>
-                          <div className="text-right">
-                            <div className="font-mono-tabular text-slate-200">{m.phone}</div>
-                            <div className="text-[11px] text-emerald-400">Cari Gör →</div>
-                          </div>
-                        </button>
-                      ))}
+                            <div className="text-right">
+                              <div className="font-mono-tabular text-slate-200">{m.phone}</div>
+                              <div className="text-[11px] text-emerald-400">Cari Gör →</div>
+                            </div>
+                          </button>
+                        ))
+                      )}
                     </div>
                   </section>
                 </div>
@@ -953,16 +973,39 @@ export default function BusinessPage() {
                       Paket Başlat & Tahsilat Al
                     </h2>
                     <div className="mt-4 space-y-3">
+                      <input
+                        type="search"
+                        value={memberSearch}
+                        onChange={(e) => {
+                          const q = e.target.value;
+                          setMemberSearch(q);
+                          const norm = q.trim().toLowerCase();
+                          const firstMatch = norm
+                            ? members.find((m) =>
+                                `${m.first_name} ${m.last_name} ${m.phone} ${m.email || ""}`
+                                  .toLowerCase()
+                                  .includes(norm)
+                              )
+                            : members[0];
+                          if (firstMatch) handleInspectLedger(firstMatch.id);
+                        }}
+                        placeholder="Üye ara (ad, soyad veya telefon)..."
+                        className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      />
                       <select
                         value={payMemberId}
                         onChange={(e) => handleInspectLedger(e.target.value)}
                         className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
                       >
-                        {members.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.first_name} {m.last_name} ({m.phone})
-                          </option>
-                        ))}
+                        {filteredMembers.length === 0 ? (
+                          <option value="">Eşleşen üye yok</option>
+                        ) : (
+                          filteredMembers.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.first_name} {m.last_name} ({m.phone})
+                            </option>
+                          ))
+                        )}
                       </select>
 
                       <div className="flex flex-wrap gap-2">
