@@ -264,3 +264,87 @@ def get_inactive_members_for_retention(
             }
         )
     return results
+
+
+def get_business_period_overview(
+    *,
+    tenant,
+    branch=None,
+    period: str = "week",
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> dict:
+    """Computes real period KPIs, daily revenue/checkin series, and hourly distribution."""
+    today = timezone.now().date()
+    if period == "today":
+        s_date, e_date = today, today
+    elif period == "month":
+        s_date, e_date = today - timedelta(days=29), today
+    elif period == "custom" and start_date and end_date:
+        s_date, e_date = min(start_date, end_date), max(start_date, end_date)
+    else:
+        period = "week"
+        s_date, e_date = today - timedelta(days=6), today
+
+    chk_qs = CheckInEvent.objects.filter(
+        tenant=tenant,
+        checked_in_at__date__gte=s_date,
+        checked_in_at__date__lte=e_date,
+    )
+    book_qs = Booking.objects.filter(
+        tenant=tenant,
+        time_slot__slot_date__gte=s_date,
+        time_slot__slot_date__lte=e_date,
+        status=BookingStatus.CONFIRMED,
+    )
+    pay_qs = PaymentTransaction.objects.filter(
+        tenant=tenant,
+        status=PaymentStatus.SUCCEEDED,
+        created_at__date__gte=s_date,
+        created_at__date__lte=e_date,
+    )
+    if branch is not None:
+        chk_qs = chk_qs.filter(branch=branch)
+        book_qs = book_qs.filter(time_slot__branch=branch)
+
+    # Aggregate daily buckets
+    total_days = min(60, (e_date - s_date).days + 1)
+    daily_map: dict[str, dict] = {}
+    for offset in range(total_days):
+        d = s_date + timedelta(days=offset)
+        daily_map[d.isoformat()] = {"date": d.isoformat(), "checkins": 0, "revenue": 0.0, "bookings": 0}
+
+    hourly_counts = {h: 0 for h in range(7, 23)}
+    for ev in chk_qs:
+        local_dt = timezone.localtime(ev.checked_in_at)
+        d_key = local_dt.date().isoformat()
+        if d_key in daily_map:
+            daily_map[d_key]["checkins"] += 1
+        if local_dt.hour in hourly_counts:
+            hourly_counts[local_dt.hour] += 1
+
+    for b in book_qs.select_related("time_slot"):
+        d_key = b.time_slot.slot_date.isoformat()
+        if d_key in daily_map:
+            daily_map[d_key]["bookings"] += 1
+
+    total_revenue = Decimal("0.00")
+    for p in pay_qs:
+        local_dt = timezone.localtime(p.created_at)
+        d_key = local_dt.date().isoformat()
+        if d_key in daily_map:
+            daily_map[d_key]["revenue"] += float(p.amount)
+        total_revenue += p.amount
+
+    return {
+        "period": period,
+        "start_date": s_date.isoformat(),
+        "end_date": e_date.isoformat(),
+        "summary": {
+            "total_checkins": chk_qs.count(),
+            "total_bookings": book_qs.count(),
+            "total_revenue": str(total_revenue),
+        },
+        "daily_series": list(daily_map.values()),
+        "hourly_checkins": [{"hour": f"{h:02d}:00", "count": hourly_counts[h]} for h in range(7, 23)],
+    }

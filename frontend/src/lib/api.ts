@@ -153,6 +153,27 @@ export interface AuditLogRecord {
   created_at: string;
 }
 
+export interface BusinessPeriodOverview {
+  period: string;
+  start_date: string;
+  end_date: string;
+  summary: {
+    total_checkins: number;
+    total_bookings: number;
+    total_revenue: string;
+  };
+  daily_series: {
+    date: string;
+    checkins: number;
+    revenue: number;
+    bookings: number;
+  }[];
+  hourly_checkins: {
+    hour: string;
+    count: number;
+  }[];
+}
+
 export interface AiCoachResponse {
   blocked: boolean;
   answer: string;

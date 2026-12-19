@@ -9,6 +9,7 @@ import {
   AuthMeResponse,
   Branch,
   BusinessKpiResponse,
+  BusinessPeriodOverview,
   formatTRY,
   getStoredAuth,
   InactiveMemberItem,
@@ -40,6 +41,10 @@ export default function BusinessPage() {
   const [selectedBranchId, setSelectedBranchId] = useState<string>("");
   const [occupancy, setOccupancy] = useState<OccupancyStatus | null>(null);
   const [kpiData, setKpiData] = useState<BusinessKpiResponse | null>(null);
+  const [overviewData, setOverviewData] = useState<BusinessPeriodOverview | null>(null);
+  const [period, setPeriod] = useState<"today" | "week" | "month" | "custom">("week");
+  const [customStart, setCustomStart] = useState(() => new Date().toISOString().slice(0, 10));
+  const [customEnd, setCustomEnd] = useState(() => new Date().toISOString().slice(0, 10));
   const [slots, setSlots] = useState<TimeSlot[]>([]);
   const [members, setMembers] = useState<MemberRecord[]>([]);
   const [plans, setPlans] = useState<MembershipPlanRecord[]>([]);
@@ -132,7 +137,11 @@ export default function BusinessPage() {
     }
     const fetchBranchDetails = async () => {
       try {
-        const [occ, slotData, kpi, retData] = await Promise.all([
+        const overviewQuery =
+          period === "custom"
+            ? `period=custom&start_date=${customStart}&end_date=${customEnd}&branch_id=${selectedBranchId}`
+            : `period=${period}&branch_id=${selectedBranchId}`;
+        const [occ, slotData, kpi, retData, ovData] = await Promise.all([
           apiFetch<OccupancyStatus>(`/attendance/branches/${selectedBranchId}/occupancy/`),
           apiFetch<{ results?: TimeSlot[] } | TimeSlot[]>(
             `/booking/branches/${selectedBranchId}/slots/?date=${date}`
@@ -143,11 +152,15 @@ export default function BusinessPage() {
           apiFetch<{ members: InactiveMemberItem[] }>(
             `/analytics/retention/inactive-members/?days=14&branch_id=${selectedBranchId}`
           ).catch(() => ({ members: [] })),
+          apiFetch<BusinessPeriodOverview>(
+            `/analytics/business-overview/?${overviewQuery}`
+          ).catch(() => null),
         ]);
         setOccupancy(occ);
         setSlots(Array.isArray(slotData) ? slotData : slotData.results || []);
         setKpiData(kpi);
         setInactiveMembers(retData?.members || []);
+        setOverviewData(ovData);
       } catch (err) {
         setFeedback({
           type: "err",
@@ -156,7 +169,7 @@ export default function BusinessPage() {
       }
     };
     fetchBranchDetails();
-  }, [selectedBranchId, date]);
+  }, [selectedBranchId, date, period, customStart, customEnd, branches]);
 
   const handleQrCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -675,6 +688,148 @@ export default function BusinessPage() {
                       </form>
                     </section>
                   </div>
+
+                  {/* Period Filter + Visual Charts */}
+                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-semibold text-white">
+                          Dönemsel Performans & Grafikler
+                        </h2>
+                        {overviewData && (
+                          <p className="text-xs text-slate-400">
+                            {overviewData.start_date} – {overviewData.end_date} • Toplam Giriş:{" "}
+                            <strong className="text-white">{overviewData.summary.total_checkins}</strong>{" "}
+                            • Tahsilat:{" "}
+                            <strong className="text-emerald-400">
+                              {formatTRY(overviewData.summary.total_revenue)}
+                            </strong>
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        {(
+                          [
+                            ["today", "Bugün"],
+                            ["week", "Bu Hafta"],
+                            ["month", "Bu Ay"],
+                            ["custom", "Özel Tarih"],
+                          ] as const
+                        ).map(([key, label]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setPeriod(key)}
+                            className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                              period === key
+                                ? "bg-emerald-500 text-slate-950"
+                                : "border border-slate-700 bg-[#060913] text-slate-300 hover:border-slate-500"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {period === "custom" && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="text-slate-400">Başlangıç:</span>
+                        <input
+                          type="date"
+                          value={customStart}
+                          onChange={(e) => setCustomStart(e.target.value)}
+                          className="rounded-lg border border-slate-700 bg-[#060913] px-2.5 py-1.5 text-white"
+                        />
+                        <span className="text-slate-400">Bitiş:</span>
+                        <input
+                          type="date"
+                          value={customEnd}
+                          onChange={(e) => setCustomEnd(e.target.value)}
+                          className="rounded-lg border border-slate-700 bg-[#060913] px-2.5 py-1.5 text-white"
+                        />
+                      </div>
+                    )}
+
+                    {overviewData && (
+                      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+                        {/* Chart 1: Daily Revenue & Checkins */}
+                        <div className="rounded-xl border border-slate-800 bg-[#060913] p-4">
+                          <div className="text-xs font-semibold text-slate-300">
+                            Günlük Tahsilat Trendi (TL)
+                          </div>
+                          {(() => {
+                            const maxRev = Math.max(
+                              1,
+                              ...overviewData.daily_series.map((d) => d.revenue)
+                            );
+                            return (
+                              <div className="mt-4 flex h-36 items-end gap-1.5">
+                                {overviewData.daily_series.map((d) => {
+                                  const pct = Math.max(4, Math.round((d.revenue / maxRev) * 100));
+                                  return (
+                                    <div
+                                      key={d.date}
+                                      title={`${d.date}: ${formatTRY(d.revenue)} (${d.checkins} giriş)`}
+                                      className="group flex flex-1 flex-col items-center justify-end h-full"
+                                    >
+                                      <div
+                                        style={{ height: `${pct}%` }}
+                                        className="w-full min-w-[6px] rounded-t bg-emerald-500/80 transition group-hover:bg-emerald-400"
+                                      />
+                                      <span className="mt-1.5 text-[9px] text-slate-500">
+                                        {d.date.slice(8)}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()}
+                        </div>
+
+                        {/* Chart 2: Hourly Check-in Distribution */}
+                        <div className="rounded-xl border border-slate-800 bg-[#060913] p-4">
+                          <div className="text-xs font-semibold text-slate-300">
+                            Saatlik Giriş Yoğunluğu (07:00 – 22:00)
+                          </div>
+                          {(() => {
+                            const maxH = Math.max(
+                              1,
+                              ...overviewData.hourly_checkins.map((h) => h.count)
+                            );
+                            return (
+                              <div className="mt-4 flex h-36 items-end gap-1">
+                                {overviewData.hourly_checkins.map((h) => {
+                                  const pct =
+                                    h.count === 0 ? 4 : Math.max(10, Math.round((h.count / maxH) * 100));
+                                  return (
+                                    <div
+                                      key={h.hour}
+                                      title={`${h.hour}: ${h.count} giriş`}
+                                      className="group flex flex-1 flex-col items-center justify-end h-full"
+                                    >
+                                      <div
+                                        style={{ height: `${pct}%` }}
+                                        className={`w-full rounded-t transition ${
+                                          h.count > 0
+                                            ? "bg-amber-400/85 group-hover:bg-amber-300"
+                                            : "bg-slate-800"
+                                        }`}
+                                      />
+                                      <span className="mt-1.5 text-[9px] text-slate-500">
+                                        {h.hour.slice(0, 2)}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      </div>
+                    )}
+                  </section>
                 </div>
               )}
 

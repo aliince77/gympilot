@@ -15,6 +15,7 @@ from apps.tenants.models import Branch
 from .services import (
     answer_member_ai_query,
     get_business_kpi_summary,
+    get_business_period_overview,
     get_inactive_members_for_retention,
     predict_slot_density,
 )
@@ -144,5 +145,34 @@ class RetentionNudgeView(APIView):
         )
         return Response(
             {"sent": created, "notification_id": str(log.id), "status": log.status},
+            status=status.HTTP_200_OK,
+        )
+
+
+class BusinessPeriodOverviewView(APIView):
+    """Returns period-filtered (today/week/month/custom) KPI totals and chart series."""
+
+    permission_classes = [HasTenantRole]
+    allowed_roles = [RoleChoices.OWNER, RoleChoices.MANAGER, RoleChoices.ACCOUNTANT]
+
+    def get(self, request):
+        period = request.query_params.get("period", "week")
+        branch_id = request.query_params.get("branch_id")
+        branch = (
+            get_object_or_404(Branch, id=branch_id, tenant=request.tenant) if branch_id else None
+        )
+        s_str = request.query_params.get("start_date")
+        e_str = request.query_params.get("end_date")
+        s_date = date.fromisoformat(s_str) if s_str else None
+        e_date = date.fromisoformat(e_str) if e_str else None
+
+        return Response(
+            get_business_period_overview(
+                tenant=request.tenant,
+                branch=branch,
+                period=period,
+                start_date=s_date,
+                end_date=e_date,
+            ),
             status=status.HTTP_200_OK,
         )

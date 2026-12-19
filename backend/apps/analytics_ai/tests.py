@@ -232,3 +232,51 @@ def test_ret01_inactive_member_retention_radar_and_dedup_nudge():
     )
     assert n1.status_code == 200 and n1.json()["sent"] is True
     assert n2.status_code == 200 and n2.json()["sent"] is False
+
+
+@pytest.mark.django_db
+def test_ana03_business_period_overview_week_and_custom_range():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    branch = Branch.objects.create(tenant=tenant, name="Merkez")
+    owner = User.objects.create_user(username="owner", password="pw")
+    TenantMembership.objects.create(user=owner, tenant=tenant, role=RoleChoices.OWNER)
+    member = Member.objects.create(tenant=tenant, first_name="Ali", last_name="K", phone="5551")
+
+    now = timezone.now()
+    CheckInEvent.objects.create(
+        tenant=tenant,
+        branch=branch,
+        member=member,
+        status=CheckInStatus.CHECKED_OUT,
+        checked_in_at=now - timedelta(days=2),
+        expected_checkout_at=now - timedelta(days=2) + timedelta(hours=1),
+    )
+    PaymentTransaction.objects.create(
+        tenant=tenant,
+        member=member,
+        amount=Decimal("1500.00"),
+        method=PaymentMethod.POS,
+        status=PaymentStatus.SUCCEEDED,
+        idempotency_key="ov-pay-1",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+
+    week_res = client.get(
+        "/api/v1/analytics/business-overview/?period=week",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert week_res.status_code == 200
+    assert len(week_res.json()["daily_series"]) == 7
+    assert week_res.json()["summary"]["total_checkins"] == 1
+    assert Decimal(week_res.json()["summary"]["total_revenue"]) == Decimal("1500.00")
+
+    s_date = (now.date() - timedelta(days=3)).isoformat()
+    e_date = now.date().isoformat()
+    custom_res = client.get(
+        f"/api/v1/analytics/business-overview/?period=custom&start_date={s_date}&end_date={e_date}",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert custom_res.status_code == 200
+    assert len(custom_res.json()["daily_series"]) == 4
