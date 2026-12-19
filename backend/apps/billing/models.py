@@ -92,3 +92,61 @@ class LedgerEntry(TenantScopedModel):
 
     class Meta:
         ordering = ["created_at", "id"]
+
+
+class ProductCategory(models.TextChoices):
+    DRINK = "drink", "İçecek"
+    SUPPLEMENT = "supplement", "Takviye"
+    GEAR = "gear", "Ekipman / Havlu"
+    OTHER = "other", "Diğer"
+
+
+class Product(TenantScopedModel):
+    """Mini POS sellable product (water, protein shake, towel, etc.)."""
+
+    branch = models.ForeignKey(
+        "tenants.Branch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="products",
+    )
+    name = models.CharField(max_length=120)
+    category = models.CharField(
+        max_length=24, choices=ProductCategory.choices, default=ProductCategory.DRINK
+    )
+    price = models.DecimalField(max_digits=10, decimal_places=2)
+    stock_quantity = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+
+
+class WalletTxType(models.TextChoices):
+    TOPUP = "topup", "Bakiye Yükleme"
+    PURCHASE = "purchase", "POS Harcaması"
+    REFUND = "refund", "İade"
+
+
+class WalletTransaction(TenantScopedModel):
+    """Idempotent member e-wallet transaction."""
+
+    member = models.ForeignKey(
+        "members.Member",
+        on_delete=models.CASCADE,
+        related_name="wallet_transactions",
+    )
+    tx_type = models.CharField(max_length=16, choices=WalletTxType.choices)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    description = models.CharField(max_length=255)
+    idempotency_key = models.CharField(max_length=64)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "idempotency_key"],
+                name="uniq_wallet_idempotency_per_tenant",
+            )
+        ]

@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 from decimal import Decimal
-from django.db.models import Sum
+from django.db.models import Max, Sum
 from django.utils import timezone
 from apps.attendance.models import CheckInEvent, CheckInStatus
 from apps.billing.models import PaymentStatus, PaymentTransaction
@@ -217,3 +217,50 @@ def answer_member_ai_query(*, tenant, member, question: str) -> dict:
         "answer": "Programınız, son 30 günlük devamlılığınız veya en sakin antrenman saatleri hakkında soru sorabilirsiniz.",
         "sources": [],
     }
+
+
+def get_inactive_members_for_retention(
+    *, tenant, branch=None, inactive_days: int = 14
+) -> list[dict]:
+    """Finds active members with no check-in in the last `inactive_days` (Retention Radar)."""
+    now = timezone.now()
+    today = now.date()
+    cutoff_dt = now - timedelta(days=inactive_days)
+    cutoff_date = today - timedelta(days=inactive_days)
+
+    ms_qs = Membership.objects.select_related("member").filter(
+        tenant=tenant,
+        status=MembershipStatus.ACTIVE,
+        start_date__lte=cutoff_date,
+        end_date__gte=today,
+    )
+    if branch is not None:
+        ms_qs = ms_qs.filter(branch=branch)
+
+    seen_member_ids = set()
+    results = []
+    for ms in ms_qs:
+        member = ms.member
+        if member.id in seen_member_ids:
+            continue
+        seen_member_ids.add(member.id)
+
+        last_checkin = (
+            CheckInEvent.objects.filter(tenant=tenant, member=member)
+            .aggregate(last=Max("checked_in_at"))["last"]
+        )
+        if last_checkin is not None and last_checkin >= cutoff_dt:
+            continue
+
+        days_since = (now - last_checkin).days if last_checkin else (today - ms.start_date).days
+        results.append(
+            {
+                "member_id": str(member.id),
+                "full_name": f"{member.first_name} {member.last_name}",
+                "phone": member.phone,
+                "membership_end_date": ms.end_date.isoformat(),
+                "last_checkin_at": last_checkin.isoformat() if last_checkin else None,
+                "days_since_last_visit": days_since,
+            }
+        )
+    return results

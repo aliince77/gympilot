@@ -223,6 +223,24 @@ export interface TrainerProfileRecord {
   is_active: boolean;
 }
 
+export interface InactiveMemberItem {
+  member_id: string;
+  full_name: string;
+  phone: string;
+  membership_end_date: string;
+  last_checkin_at: string | null;
+  days_since_last_visit: number;
+}
+
+export interface ProductRecord {
+  id: string;
+  name: string;
+  category: string;
+  price: string;
+  stock_quantity: number;
+  is_active: boolean;
+}
+
 export function getStoredAuth(): { token: string | null; tenantId: string | null } {
   if (typeof window === "undefined") return { token: null, tenantId: null };
   return {

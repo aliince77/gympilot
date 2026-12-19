@@ -35,3 +35,25 @@ class CheckInEvent(TenantScopedModel):
     checked_in_at = models.DateTimeField(default=timezone.now)
     expected_checkout_at = models.DateTimeField()
     checked_out_at = models.DateTimeField(null=True, blank=True)
+
+
+class TurnstileDirection(models.TextChoices):
+    IN = "in", "Giriş"
+    OUT = "out", "Çıkış"
+    BOTH = "both", "Çift Yön"
+
+
+class TurnstileDevice(TenantScopedModel):
+    """Registered physical turnstile / gate controller authenticated by device_key."""
+
+    branch = models.ForeignKey(
+        "tenants.Branch",
+        on_delete=models.CASCADE,
+        related_name="turnstiles",
+    )
+    name = models.CharField(max_length=100)
+    device_key = models.CharField(max_length=64, unique=True)
+    direction = models.CharField(
+        max_length=10, choices=TurnstileDirection.choices, default=TurnstileDirection.BOTH
+    )
+    is_active = models.BooleanField(default=True)

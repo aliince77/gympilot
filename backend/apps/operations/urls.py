@@ -1,6 +1,9 @@
 from django.urls import path
 from .views import (
     EquipmentListCreateView,
+    LockerAssignView,
+    LockerListCreateView,
+    LockerReleaseView,
     MaintenanceTicketDetailView,
     MaintenanceTicketListCreateView,
     StaffShiftListCreateView,
@@ -19,4 +22,7 @@ urlpatterns = [
         MaintenanceTicketDetailView.as_view(),
         name="maintenance-ticket-detail",
     ),
+    path("lockers/", LockerListCreateView.as_view(), name="locker-list-create"),
+    path("lockers/<uuid:locker_id>/assign/", LockerAssignView.as_view(), name="locker-assign"),
+    path("lockers/<uuid:locker_id>/release/", LockerReleaseView.as_view(), name="locker-release"),
 ]

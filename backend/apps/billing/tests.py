@@ -166,3 +166,69 @@ def test_freeze_and_upgrade_membership():
     assert freeze_res.status_code == 200
     assert freeze_res.json()["status"] == "frozen"
     assert freeze_res.json()["days_extended"] == 5
+
+
+@pytest.mark.django_db
+def test_pos01_mini_pos_stock_deduction_and_e_wallet():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    owner = User.objects.create_user(username="owner", password="pw")
+    TenantMembership.objects.create(user=owner, tenant=tenant, role=RoleChoices.OWNER)
+    member = Member.objects.create(tenant=tenant, first_name="Ali", last_name="V", phone="5551")
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+
+    # 1. Create product (Protein Shake, 80 TL, stock=2)
+    p_res = client.post(
+        "/api/v1/billing/products/",
+        {"name": "Protein Shake", "category": "drink", "price": "80.00", "stock_quantity": 2},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert p_res.status_code == 201
+    prod_id = p_res.json()["id"]
+
+    # 2. Try buying via empty wallet -> 422 INSUFFICIENT_WALLET_BALANCE
+    fail_wallet = client.post(
+        "/api/v1/billing/pos/sell/",
+        {"member_id": str(member.id), "product_id": prod_id, "quantity": 1, "payment_source": "wallet"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+    assert fail_wallet.status_code == 422
+    assert fail_wallet.json()["code"] == "INSUFFICIENT_WALLET_BALANCE"
+
+    # 3. Top up wallet 100 TL
+    topup_res = client.post(
+        "/api/v1/billing/wallet/topup/",
+        {"member_id": str(member.id), "amount": "100.00"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+    assert topup_res.status_code == 201
+    assert Decimal(topup_res.json()["wallet_balance"]) == Decimal("100.00")
+
+    # 4. Buy 1 unit via wallet -> stock=1, wallet=20.00
+    sale_res = client.post(
+        "/api/v1/billing/pos/sell/",
+        {"member_id": str(member.id), "product_id": prod_id, "quantity": 1, "payment_source": "wallet"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+    assert sale_res.status_code == 200
+    assert sale_res.json()["remaining_stock"] == 1
+    assert Decimal(sale_res.json()["wallet_balance"]) == Decimal("20.00")
+
+    # 5. Try buying 5 units -> 409 OUT_OF_STOCK
+    oos_res = client.post(
+        "/api/v1/billing/pos/sell/",
+        {"member_id": str(member.id), "product_id": prod_id, "quantity": 5, "payment_source": "cash"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+    assert oos_res.status_code == 409
+    assert oos_res.json()["code"] == "OUT_OF_STOCK"

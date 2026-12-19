@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import EquipmentAsset, MaintenanceTicket, StaffShift
+from .models import EquipmentAsset, Locker, MaintenanceTicket, StaffShift
 
 
 class StaffShiftSerializer(serializers.ModelSerializer):
@@ -44,3 +44,10 @@ class MaintenanceTicketSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = ["id", "reported_by", "created_at"]
+
+
+class LockerSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Locker
+        fields = ["id", "branch", "locker_number", "status", "assigned_member", "assigned_at"]
+        read_only_fields = ["id", "status", "assigned_member", "assigned_at"]

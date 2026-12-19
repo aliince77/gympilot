@@ -159,3 +159,76 @@ def test_ai01_coach_authorized_qa_prompt_injection_and_medical_guard():
     )
     assert res_med.status_code == 200
     assert "tıbbi tanı" in res_med.json()["answer"].lower()
+
+
+@pytest.mark.django_db
+def test_ret01_inactive_member_retention_radar_and_dedup_nudge():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    branch = Branch.objects.create(tenant=tenant, name="Merkez")
+    manager = User.objects.create_user(username="mgr", password="pw")
+    TenantMembership.objects.create(user=manager, tenant=tenant, role=RoleChoices.MANAGER)
+
+    plan = MembershipPlan.objects.create(
+        tenant=tenant, name="Yıllık", duration_days=365, price=Decimal("5000.00")
+    )
+    today = timezone.now().date()
+    start_old = today - timedelta(days=25)
+
+    # Inactive member (started 25 days ago, 0 check-ins)
+    m_inactive = Member.objects.create(tenant=tenant, first_name="Pasif", last_name="Üye", phone="5551")
+    Membership.objects.create(
+        tenant=tenant,
+        member=m_inactive,
+        plan=plan,
+        branch=branch,
+        status=MembershipStatus.ACTIVE,
+        start_date=start_old,
+        end_date=today + timedelta(days=100),
+    )
+
+    # Active member (checked in yesterday)
+    m_active = Member.objects.create(tenant=tenant, first_name="Aktif", last_name="Üye", phone="5552")
+    Membership.objects.create(
+        tenant=tenant,
+        member=m_active,
+        plan=plan,
+        branch=branch,
+        status=MembershipStatus.ACTIVE,
+        start_date=start_old,
+        end_date=today + timedelta(days=100),
+    )
+    yesterday = timezone.now() - timedelta(days=1)
+    CheckInEvent.objects.create(
+        tenant=tenant,
+        branch=branch,
+        member=m_active,
+        status=CheckInStatus.CHECKED_OUT,
+        checked_in_at=yesterday,
+        expected_checkout_at=yesterday + timedelta(hours=1),
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=manager)
+    res = client.get(
+        "/api/v1/analytics/retention/inactive-members/?days=14",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert res.status_code == 200
+    assert res.json()["count"] == 1
+    assert res.json()["members"][0]["member_id"] == str(m_inactive.id)
+
+    # Send nudge twice same day -> second is deduplicated (sent=False)
+    n1 = client.post(
+        "/api/v1/analytics/retention/nudge/",
+        {"member_id": str(m_inactive.id)},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    n2 = client.post(
+        "/api/v1/analytics/retention/nudge/",
+        {"member_id": str(m_inactive.id)},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert n1.status_code == 200 and n1.json()["sent"] is True
+    assert n2.status_code == 200 and n2.json()["sent"] is False

@@ -9,10 +9,12 @@ import {
   Branch,
   BusinessKpiResponse,
   getStoredAuth,
+  InactiveMemberItem,
   MemberLedgerResponse,
   MemberRecord,
   MembershipPlanRecord,
   OccupancyStatus,
+  ProductRecord,
   TimeSlot,
 } from "@/lib/api";
 import { Navbar } from "@/components/Navbar";
@@ -28,7 +30,16 @@ export default function BusinessPage() {
   const [slots, setSlots] = useState<TimeSlot[]>([]);
   const [members, setMembers] = useState<MemberRecord[]>([]);
   const [plans, setPlans] = useState<MembershipPlanRecord[]>([]);
+  const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [inactiveMembers, setInactiveMembers] = useState<InactiveMemberItem[]>([]);
   const [selectedLedger, setSelectedLedger] = useState<MemberLedgerResponse | null>(null);
+  const [walletBalance, setWalletBalance] = useState<string | null>(null);
+  const [prodName, setProdName] = useState("");
+  const [prodPrice, setProdPrice] = useState("");
+  const [prodStock, setProdStock] = useState("10");
+  const [posProductId, setPosProductId] = useState("");
+  const [posSource, setPosSource] = useState("pos");
+  const [topupAmount, setTopupAmount] = useState("100");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [qrInput, setQrInput] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -46,13 +57,16 @@ export default function BusinessPage() {
     const { token, tenantId } = getStoredAuth();
     if (!token || !tenantId) return;
     try {
-      const [meData, branchList, memberList, planList] = await Promise.all([
+      const [meData, branchList, memberList, planList, prodList] = await Promise.all([
         apiFetch<AuthMeResponse>("/auth/me/", { tenantId: null }),
         apiFetch<{ results?: Branch[] } | Branch[]>("/branches/"),
         apiFetch<{ results?: MemberRecord[] } | MemberRecord[]>("/members/").catch(() => []),
         apiFetch<{ results?: MembershipPlanRecord[] } | MembershipPlanRecord[]>(
           "/memberships/plans/"
         ).catch(() => []),
+        apiFetch<{ results?: ProductRecord[] } | ProductRecord[]>("/billing/products/").catch(
+          () => []
+        ),
       ]);
       setMe(meData);
       const list = Array.isArray(branchList) ? branchList : branchList.results || [];
@@ -67,6 +81,10 @@ export default function BusinessPage() {
       const pList = Array.isArray(planList) ? planList : planList.results || [];
       setPlans(pList);
       if (pList.length > 0 && !payPlanId) setPayPlanId(pList[0].id);
+
+      const prList = Array.isArray(prodList) ? prodList : prodList.results || [];
+      setProducts(prList);
+      if (prList.length > 0 && !posProductId) setPosProductId(prList[0].id);
     } catch (err) {
       setFeedback({
         type: "err",
@@ -86,7 +104,7 @@ export default function BusinessPage() {
     if (!selectedBranchId) return;
     const fetchBranchDetails = async () => {
       try {
-        const [occ, slotData, kpi] = await Promise.all([
+        const [occ, slotData, kpi, retData] = await Promise.all([
           apiFetch<OccupancyStatus>(`/attendance/branches/${selectedBranchId}/occupancy/`),
           apiFetch<{ results?: TimeSlot[] } | TimeSlot[]>(
             `/booking/branches/${selectedBranchId}/slots/?date=${date}`
@@ -94,10 +112,14 @@ export default function BusinessPage() {
           apiFetch<BusinessKpiResponse>(
             `/analytics/business-kpis/?branch_id=${selectedBranchId}&date=${date}`
           ).catch(() => null),
+          apiFetch<{ members: InactiveMemberItem[] }>(
+            `/analytics/retention/inactive-members/?days=14&branch_id=${selectedBranchId}`
+          ).catch(() => ({ members: [] })),
         ]);
         setOccupancy(occ);
         setSlots(Array.isArray(slotData) ? slotData : slotData.results || []);
         setKpiData(kpi);
+        setInactiveMembers(retData?.members || []);
       } catch (err) {
         setFeedback({
           type: "err",
@@ -247,6 +269,113 @@ export default function BusinessPage() {
       setFeedback({
         type: "err",
         msg: err instanceof ApiError ? err.message : "Zaman dilimi eklenemedi.",
+      });
+    }
+  };
+
+  const handleRetentionNudge = async (memberId: string, fullName: string) => {
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{ sent: boolean }>("/analytics/retention/nudge/", {
+        method: "POST",
+        body: JSON.stringify({ member_id: memberId }),
+      });
+      setFeedback({
+        type: "ok",
+        msg: res.sent
+          ? `${fullName} için 'Sizi Özledik' bildirimi gönderildi.`
+          : `${fullName} için bugün zaten hatırlatma gönderilmiş.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? err.message : "Bildirim gönderilemedi.",
+      });
+    }
+  };
+
+  const handleCreateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prodName.trim() || !prodPrice) return;
+    setFeedback(null);
+    try {
+      await apiFetch("/billing/products/", {
+        method: "POST",
+        body: JSON.stringify({
+          name: prodName.trim(),
+          category: "drink",
+          price: prodPrice,
+          stock_quantity: Number(prodStock) || 0,
+        }),
+      });
+      setProdName("");
+      setProdPrice("");
+      setFeedback({ type: "ok", msg: "Ürün kataloğa eklendi." });
+      await loadData();
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? err.message : "Ürün eklenemedi.",
+      });
+    }
+  };
+
+  const handleWalletTopup = async () => {
+    if (!payMemberId || !topupAmount) return;
+    setFeedback(null);
+    try {
+      const idempotencyKey =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random()}`;
+      const res = await apiFetch<{ wallet_balance: string }>("/billing/wallet/topup/", {
+        method: "POST",
+        idempotencyKey,
+        body: JSON.stringify({ member_id: payMemberId, amount: topupAmount }),
+      });
+      setWalletBalance(res.wallet_balance);
+      setFeedback({ type: "ok", msg: `E-Cüzdana ${topupAmount} TL yüklendi.` });
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? err.message : "Bakiye yüklenemedi.",
+      });
+    }
+  };
+
+  const handlePosSell = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payMemberId || !posProductId) return;
+    setFeedback(null);
+    try {
+      const idempotencyKey =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random()}`;
+      const res = await apiFetch<{
+        product_name: string;
+        total_amount: string;
+        wallet_balance: string;
+      }>("/billing/pos/sell/", {
+        method: "POST",
+        idempotencyKey,
+        body: JSON.stringify({
+          member_id: payMemberId,
+          product_id: posProductId,
+          quantity: 1,
+          payment_source: posSource,
+        }),
+      });
+      setWalletBalance(res.wallet_balance);
+      setFeedback({
+        type: "ok",
+        msg: `POS Satışı tamamlandı: ${res.product_name} (${res.total_amount} TL)`,
+      });
+      await loadData();
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? `${err.code}: ${err.message}` : "POS satışı başarısız.",
       });
     }
   };
@@ -594,6 +723,164 @@ export default function BusinessPage() {
                     </div>
                   </div>
                 )}
+              </section>
+            </div>
+
+            {/* Retention Radar */}
+            <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    Kayıp Önleme Radarı (14+ Gün Gelmeyen Aktif Üyeler)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Aktif paketi olup son 14 günde giriş yapmayan üyelerle proaktif iletişim kurun
+                  </p>
+                </div>
+                <span className="rounded-md bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-300">
+                  {inactiveMembers.length} üye
+                </span>
+              </div>
+              {inactiveMembers.length === 0 ? (
+                <p className="mt-4 text-sm text-slate-400">
+                  Şu an 14+ gündür gelmeyen aktif üye bulunmuyor.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-2">
+                  {inactiveMembers.map((im) => (
+                    <div
+                      key={im.member_id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-white">
+                          {im.full_name} ({im.phone})
+                        </div>
+                        <div className="text-slate-400">
+                          Son girişten bu yana: {im.days_since_last_visit} gün • Üyelik bitiş:{" "}
+                          {im.membership_end_date}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRetentionNudge(im.member_id, im.full_name)}
+                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                      >
+                        Sizi Özledik Gönder
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Mini POS & E-Wallet */}
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+                <h2 className="text-base font-semibold text-white">Mini POS Ürün Kataloğu</h2>
+                <form onSubmit={handleCreateProduct} className="mt-4 flex flex-wrap gap-2 text-xs">
+                  <input
+                    type="text"
+                    value={prodName}
+                    onChange={(e) => setProdName(e.target.value)}
+                    placeholder="Ürün (ör: Protein Shake)"
+                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={prodPrice}
+                    onChange={(e) => setProdPrice(e.target.value)}
+                    placeholder="Fiyat (TL)"
+                    className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                  />
+                  <input
+                    type="number"
+                    value={prodStock}
+                    onChange={(e) => setProdStock(e.target.value)}
+                    placeholder="Stok"
+                    className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-emerald-500 px-3 py-2 font-semibold text-slate-950 hover:bg-emerald-400"
+                  >
+                    + Ürün
+                  </button>
+                </form>
+
+                <div className="mt-4 space-y-1.5 text-xs">
+                  {products.length === 0 ? (
+                    <p className="text-slate-400">Henüz ürün eklenmedi.</p>
+                  ) : (
+                    products.map((pr) => (
+                      <div
+                        key={pr.id}
+                        className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-3 py-2"
+                      >
+                        <span className="font-medium text-white">{pr.name}</span>
+                        <span className="font-mono-tabular text-emerald-400">
+                          {pr.price} TL • Stok: {pr.stock_quantity}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-white">Hızlı POS Satışı & E-Cüzdan</h2>
+                  {walletBalance !== null && (
+                    <span className="font-mono-tabular text-xs font-semibold text-emerald-400">
+                      Cüzdan: {walletBalance} TL
+                    </span>
+                  )}
+                </div>
+                <div className="mt-4 flex gap-2 text-xs">
+                  <input
+                    type="number"
+                    value={topupAmount}
+                    onChange={(e) => setTopupAmount(e.target.value)}
+                    className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleWalletTopup}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                  >
+                    Seçili Üye E-Cüzdana Yükle
+                  </button>
+                </div>
+
+                <form onSubmit={handlePosSell} className="mt-3 flex flex-wrap gap-2 text-xs">
+                  <select
+                    value={posProductId}
+                    onChange={(e) => setPosProductId(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  >
+                    {products.map((pr) => (
+                      <option key={pr.id} value={pr.id}>
+                        {pr.name} ({pr.price} TL)
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={posSource}
+                    onChange={(e) => setPosSource(e.target.value)}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-white"
+                  >
+                    <option value="pos">POS</option>
+                    <option value="cash">Nakit</option>
+                    <option value="wallet">E-Cüzdan</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-emerald-500 px-4 py-2 font-semibold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Satış Yap
+                  </button>
+                </form>
               </section>
             </div>
           </div>

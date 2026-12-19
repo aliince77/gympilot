@@ -94,3 +94,40 @@ class MaintenanceTicket(TenantScopedModel):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class LockerStatus(models.TextChoices):
+    AVAILABLE = "available", "Boş"
+    ASSIGNED = "assigned", "Zimmetli"
+    MAINTENANCE = "maintenance", "Bakımda"
+
+
+class Locker(TenantScopedModel):
+    """Gym locker inventory and member assignment."""
+
+    branch = models.ForeignKey(
+        "tenants.Branch",
+        on_delete=models.CASCADE,
+        related_name="lockers",
+    )
+    locker_number = models.CharField(max_length=20)
+    status = models.CharField(
+        max_length=20, choices=LockerStatus.choices, default=LockerStatus.AVAILABLE
+    )
+    assigned_member = models.ForeignKey(
+        "members.Member",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_lockers",
+    )
+    assigned_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["locker_number"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["branch", "locker_number"],
+                name="uniq_locker_per_branch",
+            )
+        ]

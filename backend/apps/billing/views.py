@@ -3,7 +3,7 @@ import hmac
 from decimal import Decimal
 from django.conf import settings
 from django.shortcuts import get_object_or_404
-from rest_framework import status
+from rest_framework import generics, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -16,14 +16,25 @@ from apps.notifications.services import send_notification
 from apps.rbac.models import RoleChoices
 from apps.rbac.permissions import HasTenantRole, get_active_tenant_memberships
 from apps.tenants.models import Tenant
-from .models import LedgerEntry, PaymentMethod, PaymentTransaction
+from .models import LedgerEntry, PaymentMethod, PaymentTransaction, Product, WalletTransaction
 from .serializers import (
     CreatePaymentSerializer,
     LedgerEntrySerializer,
     PaymentTransactionSerializer,
+    PosSaleSerializer,
+    ProductSerializer,
     RefundPaymentSerializer,
+    WalletTopupSerializer,
+    WalletTransactionSerializer,
 )
-from .services import calculate_member_balance, process_payment, refund_payment
+from .services import (
+    calculate_member_balance,
+    get_wallet_balance,
+    process_payment,
+    process_pos_sale,
+    refund_payment,
+    topup_wallet,
+)
 
 
 class MemberLedgerView(APIView):
@@ -197,3 +208,115 @@ class PaymentGatewayWebhookView(APIView):
             {"received": True, "created": created, "payment_id": str(payment.id)},
             status=status.HTTP_200_OK,
         )
+
+
+class ProductListCreateView(generics.ListCreateAPIView):
+    """Lists active POS products or creates a new product (Owner/Manager)."""
+
+    serializer_class = ProductSerializer
+    permission_classes = [HasTenantRole]
+
+    def get_allowed_roles(self):
+        if self.request.method == "POST":
+            return [RoleChoices.OWNER, RoleChoices.MANAGER]
+        return None
+
+    def get_queryset(self):
+        get_active_tenant_memberships(self.request)
+        return Product.objects.filter(tenant=self.request.tenant, is_active=True)
+
+    def perform_create(self, serializer):
+        serializer.save(tenant=self.request.tenant)
+
+
+class MemberWalletView(APIView):
+    """Returns member's e-wallet balance and recent transactions."""
+
+    permission_classes = [HasTenantRole]
+    allowed_roles = [
+        RoleChoices.OWNER,
+        RoleChoices.MANAGER,
+        RoleChoices.RECEPTION,
+        RoleChoices.ACCOUNTANT,
+        RoleChoices.MEMBER,
+    ]
+
+    def get(self, request, member_id):
+        memberships = get_active_tenant_memberships(request)
+        member = get_object_or_404(Member, id=member_id, tenant=request.tenant)
+        staff_roles = {
+            RoleChoices.OWNER,
+            RoleChoices.MANAGER,
+            RoleChoices.RECEPTION,
+            RoleChoices.ACCOUNTANT,
+        }
+        if not any(m.role in staff_roles for m in memberships) and member.user_id != request.user.id:
+            raise PermissionDenied("Başka bir üyenin cüzdanını görüntüleyemezsiniz.")
+
+        txs = WalletTransaction.objects.filter(tenant=request.tenant, member=member)[:20]
+        return Response(
+            {
+                "member_id": str(member.id),
+                "wallet_balance": str(get_wallet_balance(request.tenant, member)),
+                "transactions": WalletTransactionSerializer(txs, many=True).data,
+            }
+        )
+
+
+class WalletTopupView(APIView):
+    """Tops up a member's e-wallet idempotently."""
+
+    permission_classes = [HasTenantRole]
+    allowed_roles = [RoleChoices.OWNER, RoleChoices.MANAGER, RoleChoices.RECEPTION, RoleChoices.ACCOUNTANT]
+
+    def post(self, request):
+        idempotency_key = request.headers.get("Idempotency-Key")
+        if not idempotency_key:
+            raise ValidationError({"Idempotency-Key": "Idempotency-Key başlığı zorunludur."})
+
+        serializer = WalletTopupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        member = get_object_or_404(Member, id=data["member_id"], tenant=request.tenant)
+        tx, created = topup_wallet(
+            tenant=request.tenant,
+            member=member,
+            amount=data["amount"],
+            idempotency_key=idempotency_key,
+            note=data["note"],
+        )
+        return Response(
+            {
+                "transaction_id": str(tx.id),
+                "wallet_balance": str(get_wallet_balance(request.tenant, member)),
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class PosSaleView(APIView):
+    """Processes a Mini POS product sale with atomic stock deduction."""
+
+    permission_classes = [HasTenantRole]
+    allowed_roles = [RoleChoices.OWNER, RoleChoices.MANAGER, RoleChoices.RECEPTION]
+
+    def post(self, request):
+        idempotency_key = request.headers.get("Idempotency-Key")
+        if not idempotency_key:
+            raise ValidationError({"Idempotency-Key": "Idempotency-Key başlığı zorunludur."})
+
+        serializer = PosSaleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        member = get_object_or_404(Member, id=data["member_id"], tenant=request.tenant)
+        get_object_or_404(Product, id=data["product_id"], tenant=request.tenant, is_active=True)
+
+        result = process_pos_sale(
+            tenant=request.tenant,
+            member=member,
+            product_id=data["product_id"],
+            quantity=data["quantity"],
+            payment_source=data["payment_source"],
+            idempotency_key=idempotency_key,
+        )
+        return Response(result, status=status.HTTP_200_OK)

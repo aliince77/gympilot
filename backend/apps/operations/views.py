@@ -1,18 +1,25 @@
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from apps.members.models import Member
 from apps.rbac.models import RoleChoices
 from apps.rbac.permissions import HasTenantRole, get_active_tenant_memberships
 from .models import (
     EquipmentAsset,
     EquipmentStatus,
+    Locker,
+    LockerStatus,
     MaintenanceStatus,
     MaintenanceTicket,
     StaffShift,
 )
 from .serializers import (
     EquipmentAssetSerializer,
+    LockerSerializer,
     MaintenanceTicketSerializer,
     StaffShiftSerializer,
 )
@@ -110,3 +117,68 @@ class MaintenanceTicketDetailView(generics.RetrieveUpdateAPIView):
         if ticket.status in (MaintenanceStatus.RESOLVED, MaintenanceStatus.CLOSED):
             ticket.equipment.status = EquipmentStatus.ACTIVE
             ticket.equipment.save(update_fields=["status", "updated_at"])
+
+
+class LockerConflictError(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_code = "LOCKER_NOT_AVAILABLE"
+    default_detail = "Seçilen dolap şu anda müsait değil."
+
+
+class LockerListCreateView(generics.ListCreateAPIView):
+    """Lists branch lockers or registers a new locker."""
+
+    serializer_class = LockerSerializer
+    permission_classes = [HasTenantRole]
+    allowed_roles = [RoleChoices.OWNER, RoleChoices.MANAGER, RoleChoices.RECEPTION]
+
+    def get_queryset(self):
+        get_active_tenant_memberships(self.request)
+        return Locker.objects.filter(tenant=self.request.tenant)
+
+    def perform_create(self, serializer):
+        serializer.save(tenant=self.request.tenant)
+
+
+class LockerAssignView(APIView):
+    """Atomically assigns an available locker to a member."""
+
+    permission_classes = [HasTenantRole]
+    allowed_roles = [RoleChoices.OWNER, RoleChoices.MANAGER, RoleChoices.RECEPTION]
+
+    @transaction.atomic
+    def post(self, request, locker_id):
+        locker = get_object_or_404(
+            Locker.objects.select_for_update(), id=locker_id, tenant=request.tenant
+        )
+        if locker.status != LockerStatus.AVAILABLE:
+            raise LockerConflictError()
+
+        member_id = request.data.get("member_id")
+        if not member_id:
+            raise ValidationError({"member_id": "member_id zorunludur."})
+        member = get_object_or_404(Member, id=member_id, tenant=request.tenant)
+
+        locker.status = LockerStatus.ASSIGNED
+        locker.assigned_member = member
+        locker.assigned_at = timezone.now()
+        locker.save(update_fields=["status", "assigned_member", "assigned_at", "updated_at"])
+        return Response(LockerSerializer(locker).data, status=status.HTTP_200_OK)
+
+
+class LockerReleaseView(APIView):
+    """Releases an assigned locker back to available."""
+
+    permission_classes = [HasTenantRole]
+    allowed_roles = [RoleChoices.OWNER, RoleChoices.MANAGER, RoleChoices.RECEPTION]
+
+    @transaction.atomic
+    def post(self, request, locker_id):
+        locker = get_object_or_404(
+            Locker.objects.select_for_update(), id=locker_id, tenant=request.tenant
+        )
+        locker.status = LockerStatus.AVAILABLE
+        locker.assigned_member = None
+        locker.assigned_at = None
+        locker.save(update_fields=["status", "assigned_member", "assigned_at", "updated_at"])
+        return Response(LockerSerializer(locker).data, status=status.HTTP_200_OK)
