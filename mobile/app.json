@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "GymPilot",
+    "slug": "gympilot-member",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#060913"
+  }
+}

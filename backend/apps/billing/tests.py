@@ -1,0 +1,168 @@
+import uuid
+from decimal import Decimal
+import pytest
+from django.contrib.auth import get_user_model
+from rest_framework.test import APIClient
+from apps.billing.models import LedgerEntry, PaymentTransaction
+from apps.members.models import Member
+from apps.memberships.models import Membership, MembershipPlan, MembershipStatus
+from apps.rbac.models import RoleChoices, TenantMembership
+from apps.tenants.models import Tenant
+
+User = get_user_model()
+
+
+@pytest.mark.django_db
+def test_dup01_member_duplicate_phone_per_tenant():
+    tenant_a = Tenant.objects.create(name="Salon A", slug="salon-a")
+    tenant_b = Tenant.objects.create(name="Salon B", slug="salon-b")
+    reception = User.objects.create_user(username="rec", password="pw")
+    TenantMembership.objects.create(user=reception, tenant=tenant_a, role=RoleChoices.RECEPTION)
+    TenantMembership.objects.create(user=reception, tenant=tenant_b, role=RoleChoices.RECEPTION)
+
+    client = APIClient()
+    client.force_authenticate(user=reception)
+
+    payload = {"first_name": "Ali", "last_name": "Yılmaz", "phone": "+905551112233"}
+    assert client.post("/api/v1/members/", payload, format="json", HTTP_X_TENANT_ID=str(tenant_a.id)).status_code == 201
+
+    # Duplicate in same tenant -> 409
+    dup_res = client.post("/api/v1/members/", payload, format="json", HTTP_X_TENANT_ID=str(tenant_a.id))
+    assert dup_res.status_code == 409
+    assert dup_res.json()["code"] == "DUPLICATE_MEMBER"
+
+    # Same phone in different tenant -> 201
+    assert client.post("/api/v1/members/", payload, format="json", HTTP_X_TENANT_ID=str(tenant_b.id)).status_code == 201
+
+
+@pytest.mark.django_db
+def test_sec03_member_object_level_ledger_access():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    user_a = User.objects.create_user(username="member_a", password="pw")
+    user_b = User.objects.create_user(username="member_b", password="pw")
+    TenantMembership.objects.create(user=user_a, tenant=tenant, role=RoleChoices.MEMBER)
+    TenantMembership.objects.create(user=user_b, tenant=tenant, role=RoleChoices.MEMBER)
+
+    member_a = Member.objects.create(tenant=tenant, user=user_a, first_name="A", last_name="U", phone="111")
+    member_b = Member.objects.create(tenant=tenant, user=user_b, first_name="B", last_name="U", phone="222")
+
+    client = APIClient()
+    client.force_authenticate(user=user_a)
+
+    assert client.get(f"/api/v1/billing/members/{member_a.id}/ledger/", HTTP_X_TENANT_ID=str(tenant.id)).status_code == 200
+    assert client.get(f"/api/v1/billing/members/{member_b.id}/ledger/", HTTP_X_TENANT_ID=str(tenant.id)).status_code == 403
+
+
+@pytest.mark.django_db
+def test_fin01_and_fin02_idempotent_payment_and_partial_refund_balance():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    owner = User.objects.create_user(username="owner", password="pw")
+    TenantMembership.objects.create(user=owner, tenant=tenant, role=RoleChoices.OWNER)
+
+    member = Member.objects.create(tenant=tenant, first_name="Zeynep", last_name="Kaya", phone="5550001122")
+    plan = MembershipPlan.objects.create(tenant=tenant, name="12 Aylık", duration_days=365, price=Decimal("12000.00"))
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+
+    # 1. Create membership -> 12.000 TL debit
+    ms_res = client.post(
+        "/api/v1/memberships/",
+        {"member": str(member.id), "plan": str(plan.id), "start_date": "2026-12-18"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert ms_res.status_code == 201
+    membership_id = ms_res.json()["id"]
+
+    # 2. Payment 3.000 TL twice with same Idempotency-Key (FIN-01)
+    idem_key = str(uuid.uuid4())
+    pay_payload = {
+        "member_id": str(member.id),
+        "membership_id": membership_id,
+        "amount": "3000.00",
+        "method": "pos",
+    }
+    pay_res1 = client.post(
+        "/api/v1/billing/payments/",
+        pay_payload,
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=idem_key,
+    )
+    assert pay_res1.status_code == 201
+
+    pay_res2 = client.post(
+        "/api/v1/billing/payments/",
+        pay_payload,
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=idem_key,
+    )
+    assert pay_res2.status_code == 200
+    assert pay_res2.json()["id"] == pay_res1.json()["id"]
+    assert PaymentTransaction.objects.filter(tenant=tenant).count() == 1
+
+    # 3. Partial refund 1.000 TL (FIN-02)
+    refund_key = str(uuid.uuid4())
+    ref_res = client.post(
+        f"/api/v1/billing/payments/{pay_res1.json()['id']}/refund/",
+        {"amount": "1000.00", "reason": "Kısmi iade"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=refund_key,
+    )
+    assert ref_res.status_code == 200
+    assert ref_res.json()["status"] == "partially_refunded"
+
+    # 4. Check net_balance == 10000.00 (12000 - 3000 + 1000)
+    ledger_res = client.get(
+        f"/api/v1/billing/members/{member.id}/ledger/",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert ledger_res.status_code == 200
+    assert Decimal(ledger_res.json()["net_balance"]) == Decimal("10000.00")
+    assert LedgerEntry.objects.filter(tenant=tenant, member=member).count() == 3
+
+
+@pytest.mark.django_db
+def test_freeze_and_upgrade_membership():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    owner = User.objects.create_user(username="owner", password="pw")
+    TenantMembership.objects.create(user=owner, tenant=tenant, role=RoleChoices.OWNER)
+
+    member = Member.objects.create(tenant=tenant, first_name="Can", last_name="Demir", phone="5559998877")
+    basic = MembershipPlan.objects.create(tenant=tenant, name="Basic", duration_days=30, price=Decimal("1000.00"))
+    pro = MembershipPlan.objects.create(tenant=tenant, name="Pro", duration_days=30, price=Decimal("1500.00"))
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+
+    ms_res = client.post(
+        "/api/v1/memberships/",
+        {"member": str(member.id), "plan": str(basic.id), "start_date": "2026-12-01"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    ms_id = ms_res.json()["id"]
+
+    # Upgrade Basic -> Pro charges 500 TL diff
+    upg_res = client.post(
+        f"/api/v1/memberships/{ms_id}/upgrade/",
+        {"new_plan_id": str(pro.id), "start_date": "2026-12-10"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert upg_res.status_code == 201
+    assert Membership.objects.get(id=ms_id).status == MembershipStatus.TRANSFERRED
+
+    new_ms_id = upg_res.json()["id"]
+    freeze_res = client.post(
+        f"/api/v1/memberships/{new_ms_id}/freeze/",
+        {"start_date": "2026-12-15", "end_date": "2026-12-19", "reason": "Tatil"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert freeze_res.status_code == 200
+    assert freeze_res.json()["status"] == "frozen"
+    assert freeze_res.json()["days_extended"] == 5

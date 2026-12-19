@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+:root {
+  --gp-bg: #060913;
+  --gp-surface-1: #0d1322;
+  --gp-surface-2: #141c2f;
+  --gp-border: #1e293b;
+  --gp-accent: #10b981;
+  --gp-accent-glow: #34d399;
+}
+
+body {
+  background-color: var(--gp-bg);
+  color: #f8fafc;
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+.font-display {
+  font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
