@@ -2,6 +2,7 @@ from rest_framework import serializers
 from .models import (
     Exercise,
     ProgressMeasurement,
+    ProgressPhoto,
     WorkoutLog,
     WorkoutProgram,
     WorkoutProgramItem,
@@ -121,3 +122,25 @@ class ProgressMeasurementSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at"]
         extra_kwargs = {"member": {"required": False}}
+
+
+class ProgressPhotoSerializer(serializers.ModelSerializer):
+    image_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProgressPhoto
+        fields = [
+            "id",
+            "member",
+            "image",
+            "image_url",
+            "caption",
+            "taken_at",
+            "is_private",
+            "created_at",
+        ]
+        read_only_fields = ["id", "image_url", "created_at"]
+        extra_kwargs = {"member": {"required": False}, "image": {"write_only": True}}
+
+    def get_image_url(self, obj):
+        return obj.image.url if obj.image else ""

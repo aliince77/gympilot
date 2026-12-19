@@ -260,22 +260,55 @@ export function formatTRY(value: string | number): string {
   }).format(num)} TL`;
 }
 
-export function getStoredAuth(): { token: string | null; tenantId: string | null } {
-  if (typeof window === "undefined") return { token: null, tenantId: null };
+export interface ProfileData {
+  username: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  specialties: string;
+  bio: string;
+  has_member_profile: boolean;
+  has_trainer_profile: boolean;
+}
+
+export interface ProgressPhotoRecord {
+  id: string;
+  image_url: string;
+  caption: string;
+  taken_at: string;
+  is_private: boolean;
+}
+
+export function getPortalForRole(role: string | null): "/business" | "/coach" | "/member" {
+  if (role === "member") return "/member";
+  if (role === "trainer" || role === "group_instructor") return "/coach";
+  return "/business";
+}
+
+export function getStoredAuth(): {
+  token: string | null;
+  tenantId: string | null;
+  role: string | null;
+} {
+  if (typeof window === "undefined") return { token: null, tenantId: null, role: null };
   return {
     token: localStorage.getItem("gp_access_token"),
     tenantId: localStorage.getItem("gp_tenant_id"),
+    role: localStorage.getItem("gp_active_role"),
   };
 }
 
-export function setStoredAuth(token: string, tenantId?: string) {
+export function setStoredAuth(token: string, tenantId?: string, role?: string) {
   localStorage.setItem("gp_access_token", token);
   if (tenantId) localStorage.setItem("gp_tenant_id", tenantId);
+  if (role) localStorage.setItem("gp_active_role", role);
 }
 
 export function clearStoredAuth() {
   localStorage.removeItem("gp_access_token");
   localStorage.removeItem("gp_tenant_id");
+  localStorage.removeItem("gp_active_role");
 }
 
 export async function apiFetch<T>(

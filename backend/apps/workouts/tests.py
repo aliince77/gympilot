@@ -168,3 +168,45 @@ def test_wrk03_program_and_measurement_reminder_task_deduplication():
     assert res2["program_reminders"] == 0
     assert res2["measurement_reminders"] == 0
     assert NotificationLog.objects.filter(tenant=tenant, member=member).count() == 2
+
+
+@pytest.mark.django_db
+def test_pho01_and_prf01_progress_photos_and_profile_update():
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    trainer_u = User.objects.create_user(username="coach", password="pw")
+    member_u = User.objects.create_user(username="sporcu", password="pw")
+    TenantMembership.objects.create(user=trainer_u, tenant=tenant, role=RoleChoices.TRAINER)
+    TenantMembership.objects.create(user=member_u, tenant=tenant, role=RoleChoices.MEMBER)
+    Member.objects.create(tenant=tenant, user=member_u, first_name="Ece", last_name="K", phone="5551")
+
+    client = APIClient()
+    client.force_authenticate(user=member_u)
+
+    # 1. Member updates own profile
+    prof_res = client.put(
+        "/api/v1/auth/profile/",
+        {"first_name": "Ece", "last_name": "Kaya", "email": "ece@gym.com", "phone": "+905559990000"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert prof_res.status_code == 200
+    assert prof_res.json()["phone"] == "+905559990000"
+
+    # 2. Member uploads a private progress photo (with timestamp)
+    img = SimpleUploadedFile("step1.png", b"\x89PNG\r\n\x1a\nfake", content_type="image/png")
+    ph_res = client.post(
+        "/api/v1/workouts/progress-photos/",
+        {"image": img, "caption": "1. Ay Başlangıç", "is_private": "true"},
+        format="multipart",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert ph_res.status_code == 201
+    assert ph_res.json()["taken_at"] is not None
+    assert ph_res.json()["is_private"] is True
+
+    # Trainer cannot see private photo
+    client.force_authenticate(user=trainer_u)
+    t_list = client.get("/api/v1/workouts/progress-photos/", HTTP_X_TENANT_ID=str(tenant.id))
+    assert t_list.json()["count"] == 0

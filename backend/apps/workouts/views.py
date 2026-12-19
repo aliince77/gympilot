@@ -2,6 +2,7 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from apps.members.models import Member
@@ -10,6 +11,7 @@ from apps.rbac.permissions import HasTenantRole, get_active_tenant_memberships
 from .models import (
     Exercise,
     ProgressMeasurement,
+    ProgressPhoto,
     WorkoutLog,
     WorkoutProgram,
     WorkoutProgramItem,
@@ -20,6 +22,7 @@ from .serializers import (
     CreateWorkoutProgramSerializer,
     ExerciseSerializer,
     ProgressMeasurementSerializer,
+    ProgressPhotoSerializer,
     WorkoutLogSerializer,
     WorkoutProgramSerializer,
 )
@@ -192,6 +195,32 @@ class ProgressMeasurementListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         memberships = get_active_tenant_memberships(self.request)
         qs = ProgressMeasurement.objects.filter(tenant=self.request.tenant)
+        if any(m.role in COACH_ROLES for m in memberships):
+            return qs.filter(is_private=False)
+        member = Member.objects.filter(tenant=self.request.tenant, user=self.request.user).first()
+        if not member:
+            return qs.none()
+        return qs.filter(member=member)
+
+    def perform_create(self, serializer):
+        member_obj = serializer.validated_data.get("member")
+        member = _resolve_member_for_workout(
+            self.request, member_obj.id if member_obj else None
+        )
+        serializer.save(tenant=self.request.tenant, member=member)
+
+
+class ProgressPhotoListCreateView(generics.ListCreateAPIView):
+    """Uploads or lists timestamped progress photos; private photos hidden from staff."""
+
+    serializer_class = ProgressPhotoSerializer
+    permission_classes = [HasTenantRole]
+    allowed_roles = list(COACH_ROLES | {RoleChoices.MEMBER})
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get_queryset(self):
+        memberships = get_active_tenant_memberships(self.request)
+        qs = ProgressPhoto.objects.filter(tenant=self.request.tenant)
         if any(m.role in COACH_ROLES for m in memberships):
             return qs.filter(is_private=False)
         member = Member.objects.filter(tenant=self.request.tenant, user=self.request.user).first()

@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 from apps.core.models import TenantScopedModel
 
 
@@ -141,3 +142,20 @@ class ProgressMeasurement(TenantScopedModel):
 
     class Meta:
         ordering = ["-measured_date", "-created_at"]
+
+
+class ProgressPhoto(TenantScopedModel):
+    """Step-by-step member progress photo with exact timestamp; private by default."""
+
+    member = models.ForeignKey(
+        "members.Member",
+        on_delete=models.CASCADE,
+        related_name="progress_photos",
+    )
+    image = models.FileField(upload_to="progress_photos/%Y/%m/")
+    caption = models.CharField(max_length=255, blank=True, default="")
+    taken_at = models.DateTimeField(default=timezone.now)
+    is_private = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["-taken_at", "-created_at"]

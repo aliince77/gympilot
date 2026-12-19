@@ -14,6 +14,7 @@ import {
   MealSuggestionResponse,
   OccupancyStatus,
   ProgressMeasurement,
+  ProgressPhotoRecord,
   QrTokenResponse,
   TimeSlot,
   WorkoutProgram,
@@ -33,6 +34,10 @@ export default function MemberPage() {
   const [programs, setPrograms] = useState<WorkoutProgram[]>([]);
   const [classes, setClasses] = useState<GroupClassSession[]>([]);
   const [progressList, setProgressList] = useState<ProgressMeasurement[]>([]);
+  const [progressPhotos, setProgressPhotos] = useState<ProgressPhotoRecord[]>([]);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoCaption, setPhotoCaption] = useState("");
+  const [photoPrivate, setPhotoPrivate] = useState(true);
   const [weightKg, setWeightKg] = useState("");
   const [isPrivate, setIsPrivate] = useState(true);
   const [aiQuestion, setAiQuestion] = useState("");
@@ -49,7 +54,7 @@ export default function MemberPage() {
     const { token, tenantId } = getStoredAuth();
     if (!token || !tenantId) return;
     try {
-      const [meData, branchList, progData, clsData, prgData, dietData] = await Promise.all([
+      const [meData, branchList, progData, clsData, prgData, dietData, photoData] = await Promise.all([
         apiFetch<AuthMeResponse>("/auth/me/", { tenantId: null }),
         apiFetch<{ results?: Branch[] } | Branch[]>("/branches/"),
         apiFetch<WorkoutProgram[]>("/workouts/programs/"),
@@ -58,6 +63,9 @@ export default function MemberPage() {
           "/workouts/progress/"
         ),
         apiFetch<DietPlan[]>("/nutrition/plans/").catch(() => []),
+        apiFetch<{ results?: ProgressPhotoRecord[] } | ProgressPhotoRecord[]>(
+          "/workouts/progress-photos/"
+        ).catch(() => []),
       ]);
       setMe(meData);
       const list = Array.isArray(branchList) ? branchList : branchList.results || [];
@@ -66,6 +74,8 @@ export default function MemberPage() {
       setClasses(Array.isArray(clsData) ? clsData : clsData.results || []);
       setProgressList(Array.isArray(prgData) ? prgData : prgData.results || []);
       setDietPlans(Array.isArray(dietData) ? dietData : []);
+      const phList = Array.isArray(photoData) ? photoData : photoData.results || [];
+      setProgressPhotos(phList);
       if (list.length > 0 && !selectedBranchId) setSelectedBranchId(list[0].id);
     } catch (err) {
       setFeedback({
@@ -171,6 +181,31 @@ export default function MemberPage() {
       setFeedback({
         type: "err",
         msg: err instanceof ApiError ? err.message : "Ölçüm kaydedilemedi.",
+      });
+    }
+  };
+
+  const handleUploadProgressPhoto = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!photoFile) return;
+    setFeedback(null);
+    try {
+      const formData = new FormData();
+      formData.append("image", photoFile);
+      formData.append("caption", photoCaption.trim());
+      formData.append("is_private", String(photoPrivate));
+      await apiFetch("/workouts/progress-photos/", {
+        method: "POST",
+        body: formData,
+      });
+      setPhotoFile(null);
+      setPhotoCaption("");
+      setFeedback({ type: "ok", msg: "Gelişim fotoğrafı tarih ve saatiyle kaydedildi." });
+      await loadBase();
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? err.message : "Fotoğraf yüklenemedi.",
       });
     }
   };
@@ -489,6 +524,74 @@ export default function MemberPage() {
                       {pr.measured_date}: <strong className="text-emerald-400">{pr.weight_kg} kg</strong>{" "}
                       {pr.is_private ? "🔒" : "👁️"}
                     </span>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Step-by-Step Progress Photos with Date & Time */}
+            <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+              <h2 className="text-base font-semibold text-white">
+                Gelişim Fotoğraflarım (Tarih & Saatli)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Fiziksel değişiminizi tarih ve saat bilgisiyle aşama aşama kaydedin.
+              </p>
+              <form onSubmit={handleUploadProgressPhoto} className="mt-4 flex flex-wrap items-center gap-3">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
+                  className="rounded-lg border border-slate-700 bg-[#060913] px-3 py-1.5 text-xs text-slate-300 file:mr-2 file:rounded file:border-0 file:bg-emerald-500/20 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-emerald-300"
+                />
+                <input
+                  type="text"
+                  value={photoCaption}
+                  onChange={(e) => setPhotoCaption(e.target.value)}
+                  placeholder="Aşama notu (ör: 1. Ay Başlangıç)"
+                  className="flex-1 rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-xs text-white"
+                />
+                <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={photoPrivate}
+                    onChange={(e) => setPhotoPrivate(e.target.checked)}
+                  />
+                  Özel 🔒
+                </label>
+                <button
+                  type="submit"
+                  disabled={!photoFile}
+                  className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                >
+                  Fotoğraf Ekle
+                </button>
+              </form>
+
+              {progressPhotos.length > 0 && (
+                <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {progressPhotos.map((ph) => (
+                    <div
+                      key={ph.id}
+                      className="overflow-hidden rounded-xl border border-slate-800 bg-[#060913]"
+                    >
+                      <img
+                        src={ph.image_url}
+                        alt={ph.caption || "Gelişim fotoğrafı"}
+                        className="h-44 w-full object-cover"
+                      />
+                      <div className="p-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-white">
+                            {ph.caption || "Gelişim Kaydı"}
+                          </span>
+                          <span>{ph.is_private ? "🔒" : "👁️"}</span>
+                        </div>
+                        <div className="font-mono-tabular mt-1 text-[11px] text-emerald-400">
+                          {new Date(ph.taken_at).toLocaleString("tr-TR")}
+                        </div>
+                      </div>
+                    </div>
                   ))}
                 </div>
               )}
