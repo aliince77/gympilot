@@ -241,6 +241,15 @@ export interface ProductRecord {
   is_active: boolean;
 }
 
+export function formatTRY(value: string | number): string {
+  const num = typeof value === "string" ? Number(value) : value;
+  if (Number.isNaN(num)) return `${value} TL`;
+  return `${new Intl.NumberFormat("tr-TR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num)} TL`;
+}
+
 export function getStoredAuth(): { token: string | null; tenantId: string | null } {
   if (typeof window === "undefined") return { token: null, tenantId: null };
   return {

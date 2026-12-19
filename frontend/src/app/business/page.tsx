@@ -8,6 +8,7 @@ import {
   AuthMeResponse,
   Branch,
   BusinessKpiResponse,
+  formatTRY,
   getStoredAuth,
   InactiveMemberItem,
   MemberLedgerResponse,
@@ -462,8 +463,8 @@ export default function BusinessPage() {
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
                   <div className="text-xs text-slate-400">Günlük Tahsilat</div>
-                  <div className="mt-1 text-2xl font-bold text-emerald-400">
-                    {kpiData.kpis.today_revenue_collected} TL
+                  <div className="font-mono-tabular mt-1 text-2xl font-bold text-emerald-400">
+                    {formatTRY(kpiData.kpis.today_revenue_collected)}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
@@ -662,7 +663,7 @@ export default function BusinessPage() {
                     >
                       {plans.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} — {p.price} {p.currency}
+                          {p.name} — {formatTRY(p.price)}
                         </option>
                       ))}
                     </select>
@@ -707,7 +708,7 @@ export default function BusinessPage() {
                     <div className="flex items-center justify-between font-semibold">
                       <span className="text-slate-300">Seçili Üye Net Borç:</span>
                       <span className="font-mono-tabular text-emerald-400">
-                        {selectedLedger.net_balance} TL
+                        {formatTRY(selectedLedger.net_balance)}
                       </span>
                     </div>
                     <div className="mt-2 max-h-24 space-y-1 overflow-y-auto text-slate-400">
@@ -820,7 +821,7 @@ export default function BusinessPage() {
                       >
                         <span className="font-medium text-white">{pr.name}</span>
                         <span className="font-mono-tabular text-emerald-400">
-                          {pr.price} TL • Stok: {pr.stock_quantity}
+                          {formatTRY(pr.price)} • Stok: {pr.stock_quantity}
                         </span>
                       </div>
                     ))
@@ -833,7 +834,7 @@ export default function BusinessPage() {
                   <h2 className="text-base font-semibold text-white">Hızlı POS Satışı & E-Cüzdan</h2>
                   {walletBalance !== null && (
                     <span className="font-mono-tabular text-xs font-semibold text-emerald-400">
-                      Cüzdan: {walletBalance} TL
+                      Cüzdan: {formatTRY(walletBalance)}
                     </span>
                   )}
                 </div>
