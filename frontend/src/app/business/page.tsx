@@ -51,6 +51,7 @@ export default function BusinessPage() {
   const [branchNameEdit, setBranchNameEdit] = useState("");
   const [branchCapEdit, setBranchCapEdit] = useState("60");
   const [branchAutoCheckoutEdit, setBranchAutoCheckoutEdit] = useState("120");
+  const [importFile, setImportFile] = useState<File | null>(null);
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [qrInput, setQrInput] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -439,6 +440,46 @@ export default function BusinessPage() {
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadTemplateCsv = () => {
+    const template = "Ad;Soyad;Telefon;E-posta\nÖrnek;Üye;+905559990001;ornek@salon.com\n";
+    const blob = new Blob(["\uFEFF" + template], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gympilot-uye-sablon.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportMembers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importFile) return;
+    setFeedback(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", importFile);
+      const res = await apiFetch<{
+        created_count: number;
+        skipped_duplicates: number;
+        errors: string[];
+      }>("/members/import/", {
+        method: "POST",
+        body: formData,
+      });
+      setImportFile(null);
+      setFeedback({
+        type: "ok",
+        msg: `Toplu yükleme tamamlandı: ${res.created_count} üye eklendi, ${res.skipped_duplicates} mükerrer kayıt atlandı.`,
+      });
+      await loadData();
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? err.message : "Dosya yüklenemedi.",
+      });
+    }
+  };
+
   const activeTenant = me?.tenants.find((t) => t.tenant_id === tenantId);
 
   const sidebarItems: { id: BusinessTab; label: string; badge?: string | number }[] = [
@@ -640,41 +681,77 @@ export default function BusinessPage() {
               {/* TAB 2: MEMBERS */}
               {activeTab === "members" && (
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-5">
-                    <h2 className="text-base font-semibold text-white">Yeni Üye Kaydı</h2>
-                    <form onSubmit={handleCreateMember} className="mt-4 space-y-3">
-                      <input
-                        type="text"
-                        required
-                        value={firstName}
-                        onChange={(e) => setFirstName(e.target.value)}
-                        placeholder="Ad"
-                        className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
-                      />
-                      <input
-                        type="text"
-                        required
-                        value={lastName}
-                        onChange={(e) => setLastName(e.target.value)}
-                        placeholder="Soyad"
-                        className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
-                      />
-                      <input
-                        type="text"
-                        required
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="Telefon (+90555...)"
-                        className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
-                      />
-                      <button
-                        type="submit"
-                        className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
-                      >
-                        Üye Kaydını Oluştur
-                      </button>
-                    </form>
-                  </section>
+                  <div className="space-y-6 lg:col-span-5">
+                    <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                      <h2 className="text-base font-semibold text-white">Yeni Üye Kaydı</h2>
+                      <form onSubmit={handleCreateMember} className="mt-4 space-y-3">
+                        <input
+                          type="text"
+                          required
+                          value={firstName}
+                          onChange={(e) => setFirstName(e.target.value)}
+                          placeholder="Ad"
+                          className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={lastName}
+                          onChange={(e) => setLastName(e.target.value)}
+                          placeholder="Soyad"
+                          className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          placeholder="Telefon (+90555...)"
+                          className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-sm text-white"
+                        />
+                        <button
+                          type="submit"
+                          className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                        >
+                          Üye Kaydını Oluştur
+                        </button>
+                      </form>
+                    </section>
+
+                    <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-base font-semibold text-white">
+                          Excel / CSV Toplu Üye Yükle
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={handleDownloadTemplateCsv}
+                          className="text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                        >
+                          Şablon İndir
+                        </button>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Sütunlar: <code className="text-slate-300">Ad, Soyad, Telefon, E-posta</code>{" "}
+                        (.xlsx veya .csv)
+                      </p>
+                      <form onSubmit={handleImportMembers} className="mt-4 space-y-3">
+                        <input
+                          type="file"
+                          accept=".xlsx,.csv"
+                          onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+                          className="w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-emerald-500/20 file:px-3 file:py-1 file:text-xs file:font-semibold file:text-emerald-300"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!importFile}
+                          className="w-full rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+                        >
+                          Listeyi Yükle
+                        </button>
+                      </form>
+                    </section>
+                  </div>
 
                   <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-7">
                     <div className="flex items-center justify-between">
