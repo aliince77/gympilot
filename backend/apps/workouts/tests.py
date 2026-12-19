@@ -1,10 +1,15 @@
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 import pytest
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 from apps.members.models import Member
+from apps.memberships.models import Membership, MembershipPlan, MembershipStatus
+from apps.notifications.models import NotificationLog
 from apps.rbac.models import RoleChoices, TenantMembership
 from apps.tenants.models import Tenant
+from apps.workouts.models import WorkoutProgram
+from apps.workouts.tasks import send_workout_and_measurement_reminders_task
 
 User = get_user_model()
 
@@ -127,3 +132,39 @@ def test_prv01_private_progress_measurements_hidden_from_staff():
     trainer_list = client.get("/api/v1/workouts/progress/", HTTP_X_TENANT_ID=str(tenant.id))
     assert trainer_list.json()["count"] == 1
     assert trainer_list.json()["results"][0]["weight_kg"] == "62.00"
+
+
+@pytest.mark.django_db
+def test_wrk03_program_and_measurement_reminder_task_deduplication():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    member = Member.objects.create(tenant=tenant, first_name="Deniz", last_name="A", phone="5559")
+    plan = MembershipPlan.objects.create(
+        tenant=tenant, name="Yıllık", duration_days=365, price=Decimal("4000.00")
+    )
+    today = date.today()
+    Membership.objects.create(
+        tenant=tenant,
+        member=member,
+        plan=plan,
+        status=MembershipStatus.ACTIVE,
+        start_date=today - timedelta(days=35),
+        end_date=today + timedelta(days=100),
+    )
+    WorkoutProgram.objects.create(
+        tenant=tenant,
+        member=member,
+        title="Full Body",
+        start_date=today - timedelta(days=28),
+        end_date=today + timedelta(days=2),
+        is_active=True,
+    )
+
+    res1 = send_workout_and_measurement_reminders_task()
+    assert res1["program_reminders"] == 1
+    assert res1["measurement_reminders"] == 1
+
+    # Second run same day must be deduplicated
+    res2 = send_workout_and_measurement_reminders_task()
+    assert res2["program_reminders"] == 0
+    assert res2["measurement_reminders"] == 0
+    assert NotificationLog.objects.filter(tenant=tenant, member=member).count() == 2

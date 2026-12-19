@@ -131,6 +131,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.booking.tasks.expire_stale_waitlist_invites_task",
         "schedule": 300.0,
     },
+    "workout-and-measurement-reminders-daily": {
+        "task": "apps.workouts.tasks.send_workout_and_measurement_reminders_task",
+        "schedule": 86400.0,
+    },
 }
 PAYMENT_WEBHOOK_SECRET = os.environ.get(
     "PAYMENT_WEBHOOK_SECRET",
