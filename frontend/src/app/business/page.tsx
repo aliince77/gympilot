@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  API_BASE_URL,
   apiFetch,
   ApiError,
   AuditLogRecord,
@@ -53,6 +54,14 @@ export default function BusinessPage() {
   const [inactiveMembers, setInactiveMembers] = useState<InactiveMemberItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [balanceReport, setBalanceReport] = useState<BillingBalanceReport | null>(null);
+  const [reportType, setReportType] = useState<
+    "balances" | "debtors" | "overdue" | "ledger_details"
+  >("balances");
+  const [reportTable, setReportTable] = useState<{
+    title: string;
+    headers: string[];
+    rows: (string | number)[][];
+  } | null>(null);
   const [selectedLedger, setSelectedLedger] = useState<MemberLedgerResponse | null>(null);
   const [walletBalance, setWalletBalance] = useState<string | null>(null);
   const [branchNameEdit, setBranchNameEdit] = useState("");
@@ -175,6 +184,15 @@ export default function BusinessPage() {
     };
     fetchBranchDetails();
   }, [selectedBranchId, date, period, customStart, customEnd, branches]);
+
+  useEffect(() => {
+    if (activeTab !== "reports" || !tenantId) return;
+    apiFetch<{ title: string; headers: string[]; rows: (string | number)[][] }>(
+      `/billing/reports/export/?report_type=${reportType}&output=json`
+    )
+      .then((res) => setReportTable(res))
+      .catch(() => setReportTable(null));
+  }, [activeTab, reportType, tenantId]);
 
   const handleQrCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -476,6 +494,32 @@ export default function BusinessPage() {
     a.download = `gympilot-cari-bakiye-${date}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadExcelReport = async () => {
+    const { token, tenantId: activeTenantId } = getStoredAuth();
+    if (!token || !activeTenantId) return;
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/billing/reports/export/?report_type=${reportType}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "X-Tenant-ID": activeTenantId,
+          },
+        }
+      );
+      if (!res.ok) throw new Error("Excel indirilemedi");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `gympilot-${reportType}-${date}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setFeedback({ type: "err", msg: "Excel (.xlsx) raporu indirilemedi." });
+    }
   };
 
   const handleExportSelectedLedgerCsv = () => {
@@ -1414,10 +1458,17 @@ export default function BusinessPage() {
                       <div className="no-print flex flex-wrap gap-2">
                         <button
                           type="button"
+                          onClick={handleDownloadExcelReport}
+                          className="rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                        >
+                          Excel (.xlsx) İndir
+                        </button>
+                        <button
+                          type="button"
                           onClick={handleExportBalanceReportCsv}
                           className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
                         >
-                          Cari Bakiye CSV İndir
+                          CSV İndir
                         </button>
                         <button
                           type="button"
@@ -1429,11 +1480,36 @@ export default function BusinessPage() {
                         <button
                           type="button"
                           onClick={() => window.print()}
-                          className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                          className="rounded-lg border border-slate-700 bg-[#060913] px-4 py-2 text-xs font-bold text-white hover:border-emerald-500"
                         >
-                          Raporu Yazdır
+                          PDF / Yazdır
                         </button>
                       </div>
+                    </div>
+
+                    {/* Report Type Selector Pills */}
+                    <div className="no-print mt-4 flex flex-wrap gap-2 text-xs">
+                      {(
+                        [
+                          ["balances", "Toplu Cari Bakiye"],
+                          ["debtors", "Borçlular Dökümü"],
+                          ["overdue", "Ödeme Tarihi Geçmişler"],
+                          ["ledger_details", "Tüm Carilerin Ayrıntılı Dökümü"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setReportType(key)}
+                          className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                            reportType === key
+                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                              : "border border-slate-800 bg-[#060913] text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
                     </div>
 
                     {balanceReport && (
@@ -1459,44 +1535,48 @@ export default function BusinessPage() {
                           </div>
                         </div>
 
-                        <div className="mt-4 overflow-x-auto">
-                          <table className="w-full text-left text-xs">
-                            <thead className="border-b border-slate-800 text-slate-400">
-                              <tr>
-                                <th className="py-2 pr-3">Üye</th>
-                                <th className="py-2 pr-3">Telefon</th>
-                                <th className="py-2 pr-3 text-right">Borç</th>
-                                <th className="py-2 pr-3 text-right">Tahsilat</th>
-                                <th className="py-2 pr-3 text-right">Net Borç</th>
-                                <th className="py-2 text-right">Son Hareket</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-800/60">
-                              {balanceReport.members.map((r) => (
-                                <tr key={r.member_id}>
-                                  <td className="py-2 pr-3 font-medium text-white">{r.full_name}</td>
-                                  <td className="font-mono-tabular py-2 pr-3 text-slate-400">
-                                    {r.phone}
-                                  </td>
-                                  <td className="font-mono-tabular py-2 pr-3 text-right text-slate-300">
-                                    {formatTRY(r.total_debit)}
-                                  </td>
-                                  <td className="font-mono-tabular py-2 pr-3 text-right text-emerald-400">
-                                    {formatTRY(r.total_credit)}
-                                  </td>
-                                  <td className="font-mono-tabular py-2 pr-3 text-right font-semibold text-amber-300">
-                                    {formatTRY(r.net_balance)}
-                                  </td>
-                                  <td className="font-mono-tabular py-2 text-right text-slate-400">
-                                    {r.last_transaction_at
-                                      ? new Date(r.last_transaction_at).toLocaleString("tr-TR")
-                                      : "—"}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
+                        {reportTable && (
+                          <div className="mt-5">
+                            <div className="mb-2 text-sm font-bold text-white">
+                              {reportTable.title} ({reportTable.rows.length} kayıt)
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-xs">
+                                <thead className="border-b border-slate-800 text-slate-400">
+                                  <tr>
+                                    {reportTable.headers.map((h) => (
+                                      <th key={h} className="py-2 pr-3">
+                                        {h}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-800/60">
+                                  {reportTable.rows.length === 0 ? (
+                                    <tr>
+                                      <td
+                                        colSpan={reportTable.headers.length}
+                                        className="py-4 text-center text-slate-400"
+                                      >
+                                        Bu rapor türü için kayıt bulunamadı.
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    reportTable.rows.map((row, rIdx) => (
+                                      <tr key={rIdx}>
+                                        {row.map((cell, cIdx) => (
+                                          <td key={cIdx} className="py-2 pr-3 text-slate-200">
+                                            {typeof cell === "number" ? formatTRY(cell) : cell}
+                                          </td>
+                                        ))}
+                                      </tr>
+                                    ))
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
 

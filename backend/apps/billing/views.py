@@ -1,7 +1,9 @@
 import hashlib
 import hmac
+import re
 from decimal import Decimal
 from django.conf import settings
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -394,6 +396,150 @@ class BillingBalanceReportView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+def _build_billing_report_dataset(tenant, report_type: str):
+    from django.db.models import Max, Q, Sum
+    from django.utils import timezone
+    from .models import LedgerDirection
+
+    today = timezone.now().date()
+    members = Member.objects.filter(tenant=tenant).order_by("first_name", "last_name")
+    agg = (
+        LedgerEntry.objects.filter(tenant=tenant)
+        .values("member_id")
+        .annotate(
+            total_debit=Sum("amount", filter=Q(direction=LedgerDirection.DEBIT)),
+            total_credit=Sum("amount", filter=Q(direction=LedgerDirection.CREDIT)),
+            last_tx_at=Max("created_at"),
+        )
+    )
+    agg_map = {str(row["member_id"]): row for row in agg}
+
+    if report_type == "ledger_details":
+        headers = ["Tarih Saat", "Üye", "Telefon", "İşlem Türü", "Açıklama", "Yön", "Tutar (TL)"]
+        entries = (
+            LedgerEntry.objects.select_related("member")
+            .filter(tenant=tenant)
+            .order_by("-created_at")
+        )
+        rows = [
+            [
+                timezone.localtime(e.created_at).strftime("%d.%m.%Y %H:%M"),
+                f"{e.member.first_name} {e.member.last_name}",
+                e.member.phone,
+                e.get_entry_type_display(),
+                e.description,
+                "Borç (+)" if e.direction == LedgerDirection.DEBIT else "Tahsilat (-)",
+                float(e.amount),
+            ]
+            for e in entries
+        ]
+        return "Tüm Carilerin Ayrıntılı Dökümü", headers, rows
+
+    if report_type == "overdue":
+        headers = ["Üye", "Telefon", "Paket", "Başlangıç", "Bitiş / Vade", "Net Borç (TL)", "Durum"]
+        rows = []
+        for m in members:
+            stats = agg_map.get(str(m.id), {})
+            d = stats.get("total_debit") or Decimal("0.00")
+            c = stats.get("total_credit") or Decimal("0.00")
+            net = d - c
+            if net <= Decimal("0.00"):
+                continue
+            latest_ms = (
+                Membership.objects.select_related("plan")
+                .filter(tenant=tenant, member=m)
+                .order_by("-end_date")
+                .first()
+            )
+            # Overdue if membership ended or started 7+ days ago with unpaid balance
+            if latest_ms and (latest_ms.end_date < today or latest_ms.start_date <= today):
+                status_lbl = "Süresi Dolmuş Borçlu" if latest_ms.end_date < today else "Geciken Ödeme"
+                rows.append(
+                    [
+                        f"{m.first_name} {m.last_name}",
+                        m.phone,
+                        latest_ms.plan.name,
+                        latest_ms.start_date.strftime("%d.%m.%Y"),
+                        latest_ms.end_date.strftime("%d.%m.%Y"),
+                        float(net),
+                        status_lbl,
+                    ]
+                )
+        return "Ödeme Tarihi Geçmiş / Borçlu Üyeler", headers, rows
+
+    # balances or debtors
+    headers = ["Üye", "Telefon", "Toplam Borç (TL)", "Toplam Tahsilat (TL)", "Net Borç (TL)", "Son Hareket"]
+    rows = []
+    for m in members:
+        stats = agg_map.get(str(m.id), {})
+        d = stats.get("total_debit") or Decimal("0.00")
+        c = stats.get("total_credit") or Decimal("0.00")
+        net = d - c
+        if report_type == "debtors" and net <= Decimal("0.00"):
+            continue
+        last_dt = stats.get("last_tx_at")
+        rows.append(
+            [
+                f"{m.first_name} {m.last_name}",
+                m.phone,
+                float(d),
+                float(c),
+                float(net),
+                timezone.localtime(last_dt).strftime("%d.%m.%Y %H:%M") if last_dt else "-",
+            ]
+        )
+    if report_type == "debtors":
+        rows.sort(key=lambda r: r[4], reverse=True)
+        return "Borçlu Üyeler Dökümü", headers, rows
+    return "Toplu Cari Bakiye Dökümü", headers, rows
+
+
+class BillingReportExportView(APIView):
+    """Exports real .xlsx Excel reports (balances, debtors, overdue, ledger_details)."""
+
+    permission_classes = [HasTenantRole]
+    allowed_roles = [
+        RoleChoices.OWNER,
+        RoleChoices.MANAGER,
+        RoleChoices.ACCOUNTANT,
+        RoleChoices.RECEPTION,
+    ]
+
+    def get(self, request):
+        import io
+        import openpyxl
+        from openpyxl.styles import Font
+
+        report_type = request.query_params.get("report_type", "balances")
+        if report_type not in ("balances", "debtors", "overdue", "ledger_details"):
+            raise ValidationError({"report_type": "Geçersiz rapor türü."})
+
+        title, headers, rows = _build_billing_report_dataset(request.tenant, report_type)
+
+        if request.query_params.get("output") == "json":
+            return Response({"title": title, "headers": headers, "rows": rows})
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        safe_title = re.sub(r'[\\/*?:\[\]]', '-', title)
+        ws.title = safe_title[:31]
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+        for row in rows:
+            ws.append(row)
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        response = HttpResponse(
+            buf.read(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = f'attachment; filename="gympilot-{report_type}.xlsx"'
+        return response
 
 
 class MyLedgerView(APIView):

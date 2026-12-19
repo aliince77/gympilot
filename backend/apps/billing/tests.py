@@ -270,6 +270,51 @@ def test_rpt01_billing_balance_report():
 
 
 @pytest.mark.django_db
+def test_exp01_excel_exports_for_all_billing_report_types():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    owner = User.objects.create_user(username="owner", password="pw")
+    TenantMembership.objects.create(user=owner, tenant=tenant, role=RoleChoices.OWNER)
+
+    m_debt = Member.objects.create(tenant=tenant, first_name="Borçlu", last_name="Üye", phone="5551")
+    m_paid = Member.objects.create(tenant=tenant, first_name="Ödeyen", last_name="Üye", phone="5552")
+    plan = MembershipPlan.objects.create(
+        tenant=tenant, name="Aylık", duration_days=30, price=Decimal("1000.00")
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    for m in (m_debt, m_paid):
+        client.post(
+            "/api/v1/memberships/",
+            {"member": str(m.id), "plan": str(plan.id), "start_date": "2026-12-01"},
+            format="json",
+            HTTP_X_TENANT_ID=str(tenant.id),
+        )
+    client.post(
+        "/api/v1/billing/payments/",
+        {"member_id": str(m_paid.id), "amount": "1000.00", "method": "cash"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+
+    for rtype in ("balances", "debtors", "overdue", "ledger_details"):
+        res = client.get(
+            f"/api/v1/billing/reports/export/?report_type={rtype}",
+            HTTP_X_TENANT_ID=str(tenant.id),
+        )
+        assert res.status_code == 200
+        assert res.content[:2] == b"PK"  # Valid .xlsx zip header
+
+    debtors_json = client.get(
+        "/api/v1/billing/reports/export/?report_type=debtors&output=json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    assert len(debtors_json.json()["rows"]) == 1
+    assert debtors_json.json()["rows"][0][0] == "Borçlu Üye"
+
+
+@pytest.mark.django_db
 def test_pay_mem01_member_self_service_online_payment_and_isolation():
     tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
     u1 = User.objects.create_user(username="u1", password="pw")
