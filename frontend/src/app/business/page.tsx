@@ -620,7 +620,7 @@ export default function BusinessPage() {
             {/* Right Main Content */}
             <div className="min-w-0 flex-1 space-y-6">
               {/* Top Filter Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-[#0D1322] px-5 py-4">
+              <div className="no-print flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-[#0D1322] px-5 py-4">
                 <div>
                   <h1 className="font-display text-xl font-bold text-white">
                     {sidebarItems.find((i) => i.id === activeTab)?.label}
@@ -1012,7 +1012,7 @@ export default function BusinessPage() {
               {/* TAB 3: BILLING */}
               {activeTab === "billing" && (
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-5">
+                  <section className="no-print rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-5">
                     <h2 className="text-base font-semibold text-white">
                       Paket Başlat & Tahsilat Al
                     </h2>

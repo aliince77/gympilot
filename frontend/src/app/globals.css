@@ -25,19 +25,31 @@ body {
 }
 
 @media print {
+  * {
+    background: transparent !important;
+    background-color: transparent !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  html,
   body {
     background: #ffffff !important;
-    color: #0f172a !important;
+    background-color: #ffffff !important;
   }
+
   header,
   aside,
   nav,
+  form,
+  button,
   .no-print {
     display: none !important;
   }
-  .print-card {
-    background: #ffffff !important;
-    color: #0f172a !important;
+
+  .print-card,
+  .print-card * {
     border-color: #cbd5e1 !important;
   }
 }
