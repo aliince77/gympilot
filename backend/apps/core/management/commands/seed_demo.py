@@ -1,4 +1,4 @@
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
@@ -10,6 +10,7 @@ from apps.billing.models import (
     LedgerEntry,
     LedgerEntryType,
     PaymentMethod,
+    PaymentTransaction,
     Product,
     ProductCategory,
 )
@@ -150,12 +151,13 @@ class Command(BaseCommand):
 
             start_d = today + timedelta(days=start_off)
             end_d = start_d + timedelta(days=plan.duration_days)
+            target_branch = branch_studio if idx in (2, 5, 11) else branch_main
             ms, ms_created = Membership.objects.get_or_create(
                 tenant=tenant,
                 member=m,
                 plan=plan,
                 defaults={
-                    "branch": branch_main,
+                    "branch": target_branch,
                     "status": ms_status,
                     "start_date": start_d,
                     "end_date": end_d,
@@ -327,6 +329,48 @@ class Command(BaseCommand):
             subject="Akşam saatleri yoğunluk hk.",
             defaults={"member": ayse, "created_by": member_user, "description": "18:00 sonrası ek pilates seansı açılabilir mi?"},
         )
+
+        # 20 Days of Realistic Historical Check-ins & Payments for Dashboard Charts
+        hist_hours = [8, 10, 12, 18, 19, 20, 18, 19]
+        active_pool = [m for m, sc in created_members if sc not in ("inactive_retention", "frozen")]
+        if not PaymentTransaction.objects.filter(
+            tenant=tenant, idempotency_key="hist-pay-day-1"
+        ).exists():
+            for days_ago in range(1, 21):
+                day_d = today - timedelta(days=days_ago)
+                # Daily check-ins across peak hours for both branches
+                daily_visits = 4 + (days_ago % 5)
+                for v_idx in range(daily_visits):
+                    h = hist_hours[(days_ago + v_idx) % len(hist_hours)]
+                    dt_local = timezone.make_aware(
+                        datetime.combine(day_d, time(h, (v_idx * 11) % 55))
+                    )
+                    visit_branch = branch_studio if v_idx % 3 == 0 else branch_main
+                    visit_member = active_pool[(days_ago + v_idx) % len(active_pool)]
+                    CheckInEvent.objects.create(
+                        tenant=tenant,
+                        branch=visit_branch,
+                        member=visit_member,
+                        status=CheckInStatus.CHECKED_OUT,
+                        checked_in_at=dt_local,
+                        expected_checkout_at=dt_local + timedelta(minutes=90),
+                        checked_out_at=dt_local + timedelta(minutes=75),
+                    )
+
+                # Historical payment per day so 7-day & 30-day revenue chart is rich
+                pay_member = active_pool[days_ago % len(active_pool)]
+                pay_amt = Decimal(str(1200 + ((days_ago * 450) % 4200)))
+                pay_dt = timezone.make_aware(datetime.combine(day_d, time(14, 30)))
+                tx, tx_created = process_payment(
+                    tenant=tenant,
+                    member=pay_member,
+                    amount=pay_amt,
+                    method=PaymentMethod.POS if days_ago % 2 == 0 else PaymentMethod.CASH,
+                    idempotency_key=f"hist-pay-day-{days_ago}",
+                    note=f"Geçmiş dönem tahsilat ({day_d.isoformat()})",
+                )
+                if tx_created:
+                    PaymentTransaction.objects.filter(id=tx.id).update(created_at=pay_dt)
 
         self.stdout.write(
             self.style.SUCCESS(
