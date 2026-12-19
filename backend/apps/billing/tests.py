@@ -232,3 +232,38 @@ def test_pos01_mini_pos_stock_deduction_and_e_wallet():
     )
     assert oos_res.status_code == 409
     assert oos_res.json()["code"] == "OUT_OF_STOCK"
+
+
+@pytest.mark.django_db
+def test_rpt01_billing_balance_report():
+    tenant = Tenant.objects.create(name="Salon A", slug="salon-a")
+    owner = User.objects.create_user(username="owner", password="pw")
+    TenantMembership.objects.create(user=owner, tenant=tenant, role=RoleChoices.OWNER)
+
+    m1 = Member.objects.create(tenant=tenant, first_name="Ali", last_name="A", phone="5551")
+    plan = MembershipPlan.objects.create(
+        tenant=tenant, name="Aylık", duration_days=30, price=Decimal("1500.00")
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    client.post(
+        "/api/v1/memberships/",
+        {"member": str(m1.id), "plan": str(plan.id), "start_date": "2026-12-19"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+    )
+    client.post(
+        "/api/v1/billing/payments/",
+        {"member_id": str(m1.id), "amount": "500.00", "method": "pos"},
+        format="json",
+        HTTP_X_TENANT_ID=str(tenant.id),
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+
+    rep = client.get("/api/v1/billing/reports/balances/", HTTP_X_TENANT_ID=str(tenant.id))
+    assert rep.status_code == 200
+    assert Decimal(rep.json()["grand_total_debit"]) == Decimal("1500.00")
+    assert Decimal(rep.json()["grand_total_credit"]) == Decimal("500.00")
+    assert Decimal(rep.json()["grand_net_balance"]) == Decimal("1000.00")
+    assert rep.json()["members"][0]["last_transaction_at"] is not None

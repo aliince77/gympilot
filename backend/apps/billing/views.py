@@ -320,3 +320,64 @@ class PosSaleView(APIView):
             idempotency_key=idempotency_key,
         )
         return Response(result, status=status.HTTP_200_OK)
+
+
+class BillingBalanceReportView(APIView):
+    """Returns per-member debit, credit, net balance, and last movement timestamp."""
+
+    permission_classes = [HasTenantRole]
+    allowed_roles = [
+        RoleChoices.OWNER,
+        RoleChoices.MANAGER,
+        RoleChoices.ACCOUNTANT,
+        RoleChoices.RECEPTION,
+    ]
+
+    def get(self, request):
+        from django.db.models import Max, Q, Sum
+        from .models import LedgerDirection
+
+        members = Member.objects.filter(tenant=request.tenant).order_by("first_name", "last_name")
+        agg = (
+            LedgerEntry.objects.filter(tenant=request.tenant)
+            .values("member_id")
+            .annotate(
+                total_debit=Sum("amount", filter=Q(direction=LedgerDirection.DEBIT)),
+                total_credit=Sum("amount", filter=Q(direction=LedgerDirection.CREDIT)),
+                last_tx_at=Max("created_at"),
+            )
+        )
+        agg_map = {str(row["member_id"]): row for row in agg}
+
+        rows = []
+        grand_debit = Decimal("0.00")
+        grand_credit = Decimal("0.00")
+        for m in members:
+            stats = agg_map.get(str(m.id), {})
+            d = stats.get("total_debit") or Decimal("0.00")
+            c = stats.get("total_credit") or Decimal("0.00")
+            net = d - c
+            grand_debit += d
+            grand_credit += c
+            last_dt = stats.get("last_tx_at")
+            rows.append(
+                {
+                    "member_id": str(m.id),
+                    "full_name": f"{m.first_name} {m.last_name}",
+                    "phone": m.phone,
+                    "total_debit": str(d),
+                    "total_credit": str(c),
+                    "net_balance": str(net),
+                    "last_transaction_at": last_dt.isoformat() if last_dt else None,
+                }
+            )
+
+        return Response(
+            {
+                "grand_total_debit": str(grand_debit),
+                "grand_total_credit": str(grand_credit),
+                "grand_net_balance": str(grand_debit - grand_credit),
+                "members": rows,
+            },
+            status=status.HTTP_200_OK,
+        )

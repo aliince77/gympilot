@@ -174,6 +174,21 @@ export interface BusinessPeriodOverview {
   }[];
 }
 
+export interface BillingBalanceReport {
+  grand_total_debit: string;
+  grand_total_credit: string;
+  grand_net_balance: string;
+  members: {
+    member_id: string;
+    full_name: string;
+    phone: string;
+    total_debit: string;
+    total_credit: string;
+    net_balance: string;
+    last_transaction_at: string | null;
+  }[];
+}
+
 export interface AiCoachResponse {
   blocked: boolean;
   answer: string;

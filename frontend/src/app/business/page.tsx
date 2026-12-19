@@ -7,6 +7,7 @@ import {
   ApiError,
   AuditLogRecord,
   AuthMeResponse,
+  BillingBalanceReport,
   Branch,
   BusinessKpiResponse,
   BusinessPeriodOverview,
@@ -51,6 +52,7 @@ export default function BusinessPage() {
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [inactiveMembers, setInactiveMembers] = useState<InactiveMemberItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
+  const [balanceReport, setBalanceReport] = useState<BillingBalanceReport | null>(null);
   const [selectedLedger, setSelectedLedger] = useState<MemberLedgerResponse | null>(null);
   const [walletBalance, setWalletBalance] = useState<string | null>(null);
   const [branchNameEdit, setBranchNameEdit] = useState("");
@@ -81,7 +83,7 @@ export default function BusinessPage() {
     const { token, tenantId: activeTenantId } = getStoredAuth();
     if (!token || !activeTenantId) return;
     try {
-      const [meData, branchList, memberList, planList, prodList, auditRes] = await Promise.all([
+      const [meData, branchList, memberList, planList, prodList, auditRes, balRep] = await Promise.all([
         apiFetch<AuthMeResponse>("/auth/me/", { tenantId: null }),
         apiFetch<{ results?: Branch[] } | Branch[]>("/branches/"),
         apiFetch<{ results?: MemberRecord[] } | MemberRecord[]>("/members/").catch(() => []),
@@ -92,6 +94,7 @@ export default function BusinessPage() {
           () => []
         ),
         apiFetch<{ results?: AuditLogRecord[] } | AuditLogRecord[]>("/audit/").catch(() => []),
+        apiFetch<BillingBalanceReport>("/billing/reports/balances/").catch(() => null),
       ]);
       setMe(meData);
       const list = Array.isArray(branchList) ? branchList : branchList.results || [];
@@ -113,6 +116,7 @@ export default function BusinessPage() {
 
       const aList = Array.isArray(auditRes) ? auditRes : auditRes.results || [];
       setAuditLogs(aList);
+      setBalanceReport(balRep);
     } catch (err) {
       setFeedback({
         type: "err",
@@ -450,6 +454,46 @@ export default function BusinessPage() {
     const a = document.createElement("a");
     a.href = url;
     a.download = `gympilot-uyeler-${date}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportBalanceReportCsv = () => {
+    if (!balanceReport) return;
+    const header = "Üye,Telefon,Toplam Borç,Toplam Tahsilat,Net Borç,Son Hareket\n";
+    const rows = balanceReport.members
+      .map(
+        (r) =>
+          `${r.full_name},${r.phone},${r.total_debit},${r.total_credit},${r.net_balance},${
+            r.last_transaction_at ? new Date(r.last_transaction_at).toLocaleString("tr-TR") : "-"
+          }`
+      )
+      .join("\n");
+    const blob = new Blob(["\uFEFF" + header + rows], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gympilot-cari-bakiye-${date}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportSelectedLedgerCsv = () => {
+    if (!selectedLedger) return;
+    const header = "Tarih Saat,Açıklama,Yön,Tutar\n";
+    const rows = selectedLedger.entries
+      .map(
+        (ent) =>
+          `${new Date(ent.created_at).toLocaleString("tr-TR")},${ent.description},${
+            ent.direction === "debit" ? "Borç" : "Tahsilat"
+          },${ent.amount}`
+      )
+      .join("\n");
+    const blob = new Blob(["\uFEFF" + header + rows], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gympilot-cari-ekstre-${date}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1057,14 +1101,32 @@ export default function BusinessPage() {
                     </div>
                   </section>
 
-                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-7">
-                    <div className="flex items-center justify-between">
+                  <section className="print-card rounded-2xl border border-slate-800 bg-[#0D1322] p-6 lg:col-span-7">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-base font-semibold text-white">Cari Hesap Defteri</h2>
-                      {selectedLedger && (
-                        <span className="font-mono-tabular text-sm font-bold text-emerald-400">
-                          Net Borç: {formatTRY(selectedLedger.net_balance)}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {selectedLedger && (
+                          <>
+                            <span className="font-mono-tabular text-sm font-bold text-emerald-400">
+                              Net Borç: {formatTRY(selectedLedger.net_balance)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleExportSelectedLedgerCsv}
+                              className="no-print rounded-md border border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-emerald-500/50"
+                            >
+                              CSV
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => window.print()}
+                              className="no-print rounded-md border border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-emerald-500/50"
+                            >
+                              Yazdır
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                     {!selectedLedger ? (
                       <p className="mt-4 text-sm text-slate-400">
@@ -1075,11 +1137,16 @@ export default function BusinessPage() {
                         {selectedLedger.entries.map((ent) => (
                           <div
                             key={ent.id}
-                            className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#060913] px-3 py-2.5"
+                            className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#060913] px-3 py-2.5"
                           >
-                            <span className="text-slate-200">{ent.description}</span>
+                            <div>
+                              <div className="text-slate-200">{ent.description}</div>
+                              <div className="font-mono-tabular mt-0.5 text-[10px] text-slate-500">
+                                {new Date(ent.created_at).toLocaleString("tr-TR")}
+                              </div>
+                            </div>
                             <span
-                              className={`font-mono-tabular font-semibold ${
+                              className={`font-mono-tabular shrink-0 font-semibold ${
                                 ent.direction === "debit" ? "text-amber-300" : "text-emerald-400"
                               }`}
                             >
@@ -1344,14 +1411,94 @@ export default function BusinessPage() {
                           Metrik tanımları, veri kalitesi ve Excel uyumlu CSV aktarımı
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleExportMembersCsv}
-                        className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
-                      >
-                        Üye Listesini CSV İndir
-                      </button>
+                      <div className="no-print flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={handleExportBalanceReportCsv}
+                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                        >
+                          Cari Bakiye CSV İndir
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportMembersCsv}
+                          className="rounded-lg border border-slate-700 bg-[#060913] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500"
+                        >
+                          Üye Listesi CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => window.print()}
+                          className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                        >
+                          Raporu Yazdır
+                        </button>
+                      </div>
                     </div>
+
+                    {balanceReport && (
+                      <div className="print-card mt-6">
+                        <div className="grid grid-cols-3 gap-3 text-xs">
+                          <div className="rounded-xl border border-slate-800 bg-[#060913] p-3">
+                            <div className="text-slate-400">Toplam Borçlandırma</div>
+                            <div className="font-mono-tabular mt-1 text-base font-bold text-white">
+                              {formatTRY(balanceReport.grand_total_debit)}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-slate-800 bg-[#060913] p-3">
+                            <div className="text-slate-400">Toplam Tahsilat</div>
+                            <div className="font-mono-tabular mt-1 text-base font-bold text-emerald-400">
+                              {formatTRY(balanceReport.grand_total_credit)}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-slate-800 bg-[#060913] p-3">
+                            <div className="text-slate-400">Kalan Net Alacak</div>
+                            <div className="font-mono-tabular mt-1 text-base font-bold text-amber-300">
+                              {formatTRY(balanceReport.grand_net_balance)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-slate-800 text-slate-400">
+                              <tr>
+                                <th className="py-2 pr-3">Üye</th>
+                                <th className="py-2 pr-3">Telefon</th>
+                                <th className="py-2 pr-3 text-right">Borç</th>
+                                <th className="py-2 pr-3 text-right">Tahsilat</th>
+                                <th className="py-2 pr-3 text-right">Net Borç</th>
+                                <th className="py-2 text-right">Son Hareket</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/60">
+                              {balanceReport.members.map((r) => (
+                                <tr key={r.member_id}>
+                                  <td className="py-2 pr-3 font-medium text-white">{r.full_name}</td>
+                                  <td className="font-mono-tabular py-2 pr-3 text-slate-400">
+                                    {r.phone}
+                                  </td>
+                                  <td className="font-mono-tabular py-2 pr-3 text-right text-slate-300">
+                                    {formatTRY(r.total_debit)}
+                                  </td>
+                                  <td className="font-mono-tabular py-2 pr-3 text-right text-emerald-400">
+                                    {formatTRY(r.total_credit)}
+                                  </td>
+                                  <td className="font-mono-tabular py-2 pr-3 text-right font-semibold text-amber-300">
+                                    {formatTRY(r.net_balance)}
+                                  </td>
+                                  <td className="font-mono-tabular py-2 text-right text-slate-400">
+                                    {r.last_transaction_at
+                                      ? new Date(r.last_transaction_at).toLocaleString("tr-TR")
+                                      : "—"}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
 
                     {kpiData?.definitions && (
                       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
