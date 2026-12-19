@@ -141,6 +141,16 @@ export interface BusinessKpiResponse {
     today_revenue_collected: string;
     open_maintenance_tickets: number;
   };
+  definitions?: Record<string, string>;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  actor_username: string | null;
+  created_at: string;
 }
 
 export interface AiCoachResponse {

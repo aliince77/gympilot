@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   apiFetch,
   ApiError,
+  AuditLogRecord,
   AuthMeResponse,
   Branch,
   BusinessKpiResponse,
@@ -26,7 +27,9 @@ type BusinessTab =
   | "billing"
   | "slots"
   | "pos"
-  | "retention";
+  | "retention"
+  | "reports"
+  | "settings";
 
 export default function BusinessPage() {
   const [activeTab, setActiveTab] = useState<BusinessTab>("dashboard");
@@ -42,8 +45,12 @@ export default function BusinessPage() {
   const [plans, setPlans] = useState<MembershipPlanRecord[]>([]);
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [inactiveMembers, setInactiveMembers] = useState<InactiveMemberItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [selectedLedger, setSelectedLedger] = useState<MemberLedgerResponse | null>(null);
   const [walletBalance, setWalletBalance] = useState<string | null>(null);
+  const [branchNameEdit, setBranchNameEdit] = useState("");
+  const [branchCapEdit, setBranchCapEdit] = useState("60");
+  const [branchAutoCheckoutEdit, setBranchAutoCheckoutEdit] = useState("120");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [qrInput, setQrInput] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -67,7 +74,7 @@ export default function BusinessPage() {
     const { token, tenantId: activeTenantId } = getStoredAuth();
     if (!token || !activeTenantId) return;
     try {
-      const [meData, branchList, memberList, planList, prodList] = await Promise.all([
+      const [meData, branchList, memberList, planList, prodList, auditRes] = await Promise.all([
         apiFetch<AuthMeResponse>("/auth/me/", { tenantId: null }),
         apiFetch<{ results?: Branch[] } | Branch[]>("/branches/"),
         apiFetch<{ results?: MemberRecord[] } | MemberRecord[]>("/members/").catch(() => []),
@@ -77,6 +84,7 @@ export default function BusinessPage() {
         apiFetch<{ results?: ProductRecord[] } | ProductRecord[]>("/billing/products/").catch(
           () => []
         ),
+        apiFetch<{ results?: AuditLogRecord[] } | AuditLogRecord[]>("/audit/").catch(() => []),
       ]);
       setMe(meData);
       const list = Array.isArray(branchList) ? branchList : branchList.results || [];
@@ -95,6 +103,9 @@ export default function BusinessPage() {
       const prList = Array.isArray(prodList) ? prodList : prodList.results || [];
       setProducts(prList);
       if (prList.length > 0 && !posProductId) setPosProductId(prList[0].id);
+
+      const aList = Array.isArray(auditRes) ? auditRes : auditRes.results || [];
+      setAuditLogs(aList);
     } catch (err) {
       setFeedback({
         type: "err",
@@ -112,6 +123,12 @@ export default function BusinessPage() {
 
   useEffect(() => {
     if (!selectedBranchId) return;
+    const activeB = branches.find((b) => b.id === selectedBranchId);
+    if (activeB) {
+      setBranchNameEdit(activeB.name);
+      setBranchCapEdit(String(activeB.max_capacity));
+      setBranchAutoCheckoutEdit(String(activeB.auto_checkout_minutes));
+    }
     const fetchBranchDetails = async () => {
       try {
         const [occ, slotData, kpi, retData] = await Promise.all([
@@ -385,6 +402,43 @@ export default function BusinessPage() {
     }
   };
 
+  const handleSaveBranchSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBranchId) return;
+    setFeedback(null);
+    try {
+      await apiFetch(`/branches/${selectedBranchId}/`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: branchNameEdit.trim(),
+          max_capacity: Number(branchCapEdit) || 60,
+          auto_checkout_minutes: Number(branchAutoCheckoutEdit) || 120,
+        }),
+      });
+      setFeedback({ type: "ok", msg: "Şube ayarları güncellendi." });
+      await loadData();
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        msg: err instanceof ApiError ? err.message : "Ayarlar kaydedilemedi.",
+      });
+    }
+  };
+
+  const handleExportMembersCsv = () => {
+    const header = "Ad,Soyad,Telefon,E-posta\n";
+    const rows = members
+      .map((m) => `${m.first_name},${m.last_name},${m.phone},${m.email || ""}`)
+      .join("\n");
+    const blob = new Blob(["\uFEFF" + header + rows], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gympilot-uyeler-${date}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const activeTenant = me?.tenants.find((t) => t.tenant_id === tenantId);
 
   const sidebarItems: { id: BusinessTab; label: string; badge?: string | number }[] = [
@@ -394,6 +448,8 @@ export default function BusinessPage() {
     { id: "slots", label: "Rezervasyon & Slotlar", badge: slots.length },
     { id: "pos", label: "Mini POS & E-Cüzdan", badge: products.length },
     { id: "retention", label: "Kayıp Önleme Radarı", badge: inactiveMembers.length },
+    { id: "reports", label: "Raporlar & Denetim" },
+    { id: "settings", label: "Ayarlar" },
   ];
 
   return (
@@ -997,6 +1053,127 @@ export default function BusinessPage() {
                       ))}
                     </div>
                   )}
+                </section>
+              )}
+
+              {/* TAB 7: REPORTS */}
+              {activeTab === "reports" && (
+                <div className="space-y-6">
+                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-semibold text-white">
+                          İşletme Raporları & Dışa Aktarım
+                        </h2>
+                        <p className="text-xs text-slate-400">
+                          Metrik tanımları, veri kalitesi ve Excel uyumlu CSV aktarımı
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleExportMembersCsv}
+                        className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                      >
+                        Üye Listesini CSV İndir
+                      </button>
+                    </div>
+
+                    {kpiData?.definitions && (
+                      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+                        {Object.entries(kpiData.definitions).map(([key, desc]) => (
+                          <div key={key} className="rounded-xl border border-slate-800 bg-[#060913] p-3">
+                            <div className="font-semibold text-emerald-300">{key}</div>
+                            <div className="mt-1 text-slate-400">{desc}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                    <h2 className="text-base font-semibold text-white">
+                      Güvenlik & İşlem Denetim Kayıtları (Audit Log)
+                    </h2>
+                    {auditLogs.length === 0 ? (
+                      <p className="mt-3 text-sm text-slate-400">Henüz denetim kaydı yok.</p>
+                    ) : (
+                      <div className="mt-4 max-h-72 space-y-2 overflow-y-auto text-xs">
+                        {auditLogs.map((log) => (
+                          <div
+                            key={log.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#060913] px-3 py-2"
+                          >
+                            <div>
+                              <span className="font-mono-tabular font-semibold text-emerald-300">
+                                {log.action}
+                              </span>{" "}
+                              <span className="text-slate-400">• {log.target_type}</span>
+                            </div>
+                            <div className="text-slate-400">
+                              {log.actor_username || "sistem"} •{" "}
+                              {new Date(log.created_at).toLocaleString("tr-TR")}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* TAB 8: SETTINGS */}
+              {activeTab === "settings" && (
+                <section className="max-w-xl rounded-2xl border border-slate-800 bg-[#0D1322] p-6">
+                  <h2 className="text-base font-semibold text-white">Şube & Kapasite Ayarları</h2>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Seçili şubenin fiziksel kapasitesini ve otomatik çıkış (TTL) süresini güncelleyin.
+                  </p>
+                  <form onSubmit={handleSaveBranchSettings} className="mt-5 space-y-4 text-sm">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300">Şube Adı</label>
+                      <input
+                        type="text"
+                        required
+                        value={branchNameEdit}
+                        onChange={(e) => setBranchNameEdit(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300">
+                          Maksimum Kapasite
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          required
+                          value={branchCapEdit}
+                          onChange={(e) => setBranchCapEdit(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300">
+                          Auto-Checkout (Dakika)
+                        </label>
+                        <input
+                          type="number"
+                          min={15}
+                          required
+                          value={branchAutoCheckoutEdit}
+                          onChange={(e) => setBranchAutoCheckoutEdit(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-700 bg-[#060913] px-3 py-2 text-white"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                    >
+                      Ayarları Kaydet
+                    </button>
+                  </form>
                 </section>
               )}
             </div>
