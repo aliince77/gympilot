@@ -57,6 +57,8 @@ export default function BusinessPage() {
   const [reportType, setReportType] = useState<
     "balances" | "debtors" | "overdue" | "ledger_details"
   >("balances");
+  const [reportPage, setReportPage] = useState(1);
+  const [reportPageSize, setReportPageSize] = useState(10);
   const [reportTable, setReportTable] = useState<{
     title: string;
     headers: string[];
@@ -1500,7 +1502,10 @@ export default function BusinessPage() {
                         <button
                           key={key}
                           type="button"
-                          onClick={() => setReportType(key)}
+                          onClick={() => {
+                            setReportType(key);
+                            setReportPage(1);
+                          }}
                           className={`rounded-lg px-3 py-1.5 font-semibold transition ${
                             reportType === key
                               ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
@@ -1535,48 +1540,160 @@ export default function BusinessPage() {
                           </div>
                         </div>
 
-                        {reportTable && (
-                          <div className="mt-5">
-                            <div className="mb-2 text-sm font-bold text-white">
-                              {reportTable.title} ({reportTable.rows.length} kayıt)
-                            </div>
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left text-xs">
-                                <thead className="border-b border-slate-800 text-slate-400">
-                                  <tr>
-                                    {reportTable.headers.map((h) => (
-                                      <th key={h} className="py-2 pr-3">
-                                        {h}
-                                      </th>
+                        {reportTable && (() => {
+                          const totalRows = reportTable.rows.length;
+                          const totalPages = Math.max(1, Math.ceil(totalRows / reportPageSize));
+                          const currentPage = Math.min(reportPage, totalPages);
+                          const startIdx = (currentPage - 1) * reportPageSize;
+                          const pagedRows = reportTable.rows.slice(
+                            startIdx,
+                            startIdx + reportPageSize
+                          );
+                          const numericCols = reportTable.headers.map((_, cIdx) =>
+                            reportTable.rows.some((r) => typeof r[cIdx] === "number")
+                          );
+                          const sumCols = (rowsSubset: (string | number)[][]) =>
+                            reportTable.headers.map((_, cIdx) =>
+                              numericCols[cIdx]
+                                ? rowsSubset.reduce(
+                                    (acc, r) =>
+                                      acc + (typeof r[cIdx] === "number" ? (r[cIdx] as number) : 0),
+                                    0
+                                  )
+                                : null
+                            );
+                          const pageTotals = sumCols(pagedRows);
+                          const grandTotals = sumCols(reportTable.rows);
+
+                          return (
+                            <div className="mt-5">
+                              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-sm font-bold text-white">
+                                  {reportTable.title} ({totalRows} kayıt)
+                                </div>
+                                <div className="no-print flex items-center gap-2 text-xs text-slate-400">
+                                  <label htmlFor="report-page-size">Sayfa başı:</label>
+                                  <select
+                                    id="report-page-size"
+                                    value={reportPageSize}
+                                    onChange={(e) => {
+                                      setReportPageSize(Number(e.target.value));
+                                      setReportPage(1);
+                                    }}
+                                    className="rounded-lg border border-slate-700 bg-[#060913] px-2.5 py-1 text-xs text-white outline-none focus:border-emerald-400"
+                                  >
+                                    {[10, 20, 50, 100].map((size) => (
+                                      <option key={size} value={size}>
+                                        {size}
+                                      </option>
                                     ))}
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-800/60">
-                                  {reportTable.rows.length === 0 ? (
+                                  </select>
+                                </div>
+                              </div>
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                  <thead className="border-b border-slate-800 text-slate-400">
                                     <tr>
-                                      <td
-                                        colSpan={reportTable.headers.length}
-                                        className="py-4 text-center text-slate-400"
-                                      >
-                                        Bu rapor türü için kayıt bulunamadı.
-                                      </td>
+                                      {reportTable.headers.map((h) => (
+                                        <th key={h} className="py-2 pr-3">
+                                          {h}
+                                        </th>
+                                      ))}
                                     </tr>
-                                  ) : (
-                                    reportTable.rows.map((row, rIdx) => (
-                                      <tr key={rIdx}>
-                                        {row.map((cell, cIdx) => (
-                                          <td key={cIdx} className="py-2 pr-3 text-slate-200">
-                                            {typeof cell === "number" ? formatTRY(cell) : cell}
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-800/60">
+                                    {totalRows === 0 ? (
+                                      <tr>
+                                        <td
+                                          colSpan={reportTable.headers.length}
+                                          className="py-4 text-center text-slate-400"
+                                        >
+                                          Bu rapor türü için kayıt bulunamadı.
+                                        </td>
+                                      </tr>
+                                    ) : (
+                                      pagedRows.map((row, rIdx) => (
+                                        <tr key={startIdx + rIdx}>
+                                          {row.map((cell, cIdx) => (
+                                            <td key={cIdx} className="py-2 pr-3 text-slate-200">
+                                              {typeof cell === "number" ? formatTRY(cell) : cell}
+                                            </td>
+                                          ))}
+                                        </tr>
+                                      ))
+                                    )}
+                                  </tbody>
+                                  {totalRows > 0 && (
+                                    <tfoot className="border-t-2 border-slate-700 bg-[#060913]/80">
+                                      <tr>
+                                        {reportTable.headers.map((_, cIdx) => (
+                                          <td
+                                            key={`page-${cIdx}`}
+                                            className="py-2 pr-3 font-semibold text-emerald-300"
+                                          >
+                                            {cIdx === 0
+                                              ? `Sayfa Alt Toplamı (${pagedRows.length} kayıt)`
+                                              : pageTotals[cIdx] !== null
+                                                ? formatTRY(pageTotals[cIdx] as number)
+                                                : ""}
                                           </td>
                                         ))}
                                       </tr>
-                                    ))
+                                      {totalPages > 1 && (
+                                        <tr className="border-t border-slate-800/80">
+                                          {reportTable.headers.map((_, cIdx) => (
+                                            <td
+                                              key={`grand-${cIdx}`}
+                                              className="py-2 pr-3 font-bold text-white"
+                                            >
+                                              {cIdx === 0
+                                                ? `Genel Toplam (${totalRows} kayıt)`
+                                                : grandTotals[cIdx] !== null
+                                                  ? formatTRY(grandTotals[cIdx] as number)
+                                                  : ""}
+                                            </td>
+                                          ))}
+                                        </tr>
+                                      )}
+                                    </tfoot>
                                   )}
-                                </tbody>
-                              </table>
+                                </table>
+                              </div>
+                              {totalRows > 0 && (
+                                <div className="no-print mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                                  <div>
+                                    Gösterilen: {startIdx + 1}–
+                                    {Math.min(startIdx + reportPageSize, totalRows)} / {totalRows}{" "}
+                                    kayıt
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={currentPage <= 1}
+                                      onClick={() => setReportPage((p) => Math.max(1, p - 1))}
+                                      className="rounded-lg border border-slate-700 bg-[#060913] px-3 py-1 font-semibold text-slate-200 transition hover:border-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                      Önceki
+                                    </button>
+                                    <span className="font-mono-tabular text-slate-300">
+                                      Sayfa {currentPage} / {totalPages}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={currentPage >= totalPages}
+                                      onClick={() =>
+                                        setReportPage((p) => Math.min(totalPages, p + 1))
+                                      }
+                                      className="rounded-lg border border-slate-700 bg-[#060913] px-3 py-1 font-semibold text-slate-200 transition hover:border-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                      Sonraki
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
                     )}
 
